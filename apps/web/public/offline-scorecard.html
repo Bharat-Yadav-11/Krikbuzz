@@ -4,10 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Offline scorecard | Krikbuzz Live</title>
+  <script>try{const theme=localStorage.getItem('krikbuzz.theme');if(theme==='light'||theme==='dark')document.documentElement.dataset.theme=theme}catch{}</script>
   <style>
-    body{margin:0;background:#f5f8f4;color:#122923;font:1rem system-ui,sans-serif}
+    :root{color-scheme:light dark}
+    :root[data-theme=light]{color-scheme:light}
+    :root[data-theme=dark]{color-scheme:dark}
+    body{margin:0;background:light-dark(#f3f6f2,#101a15);color:light-dark(#152b23,#edf6ee);font:1rem system-ui,sans-serif}
     main{max-width:38rem;margin:auto;padding:2rem 1rem}
-    section{background:white;border:1px solid #dce6de;border-radius:1rem;padding:1rem 1.25rem;margin-block:1rem}
+    section{background:light-dark(#fff,#182720);border:1px solid light-dark(#dce6df,#30483b);border-radius:1rem;padding:1rem 1.25rem;margin-block:1rem}
     p,li{line-height:1.5}
     ul{padding-left:1.25rem}
   </style>

@@ -1,6 +1,7 @@
 "use client";
 
 import type { AuthUser } from "@krikbuzz/contracts";
+import { CircleUserRound, LogOut } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
@@ -40,9 +41,10 @@ export function Account() {
   }
 
   return (
-    <section className="mx-auto max-w-md">
-      <h1 className="text-4xl font-bold tracking-tight">Your account</h1>
-      <div className="mt-6 space-y-4 rounded-2xl border border-divider bg-white p-6">
+    <section className="mx-auto max-w-xl py-4 sm:py-8">
+      <div className="surface space-y-4 p-6 sm:p-8">
+        <span className="grid size-12 place-items-center rounded-xl bg-mint text-pitch"><CircleUserRound size={23} aria-hidden="true" /></span>
+        <h1 className="text-3xl font-extrabold tracking-[-.05em] sm:text-4xl">Your account</h1>
         {account.status === "loading" && <p role="status" className="text-muted">Loading your account…</p>}
         {account.status === "unavailable" && (
           <>
@@ -54,9 +56,9 @@ export function Account() {
           </>
         )}
         {account.status === "signed-out" && (
-          <div className="flex flex-wrap gap-4 text-pitch">
-            <Link className="underline" href="/login">Sign in</Link>
-            <Link className="underline" href="/signup">Create an account</Link>
+          <div className="flex flex-wrap gap-3">
+            <Link className="action-primary" href="/login">Sign in</Link>
+            <Link className="action-secondary" href="/signup">Create an account</Link>
           </div>
         )}
         {account.status === "signed-in" && (
@@ -64,10 +66,9 @@ export function Account() {
             <h2 className="break-words text-xl font-semibold">{account.user.name}</h2>
             <p className="break-words text-muted">{account.user.email}</p>
             {account.user.role === "admin" && <Link className="block text-sm text-pitch underline" href="/admin/matches/demo">Simulate the demo match</Link>}
-            {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
-            <button type="button" onClick={logout} disabled={pending}
-              className="rounded-lg border border-divider px-4 py-2 font-medium text-pitch disabled:opacity-60">
-              {pending ? "Signing out…" : "Sign out"}
+            {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+            <button type="button" onClick={logout} disabled={pending} className="action-secondary">
+              <LogOut size={16} aria-hidden="true" />{pending ? "Signing out…" : "Sign out"}
             </button>
           </>
         )}

@@ -19,9 +19,6 @@ export function WicketAlerts({ base }: { base: string }) {
     }
     setBusy(true);
     try {
-      if (enabled && await Notification.requestPermission() !== "granted") {
-        setStatus("Allow notifications in your browser to receive wicket alerts."); return;
-      }
       if (!await loadAccount()) { setStatus("Sign in to manage wicket alerts."); return; }
       const registration = await navigator.serviceWorker.getRegistration();
       if (!registration?.active) { setStatus("Reload the page to finish setting up wicket alerts."); return; }
@@ -38,6 +35,9 @@ export function WicketAlerts({ base }: { base: string }) {
       }
       const configuration = await fetch(`${base}/push`, { cache: "no-store" });
       if (!configuration.ok) throw new Error("Wicket alerts aren’t available for this deployment.");
+      if (await Notification.requestPermission() !== "granted") {
+        setStatus("Allow notifications in your browser to receive wicket alerts."); return;
+      }
       const { publicKey } = await configuration.json() as { publicKey: string };
       const subscription = existing ?? await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: publicKeyBytes(publicKey) });
       const { endpoint, keys } = subscription.toJSON();
@@ -48,9 +48,9 @@ export function WicketAlerts({ base }: { base: string }) {
     finally { setBusy(false); }
   }
 
-  return <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-sm text-green-100">
-    <button type="button" className="underline disabled:opacity-60" disabled={busy} onClick={() => void update(true)}>Enable wicket alerts</button>
-    <button type="button" className="underline disabled:opacity-60" disabled={busy} onClick={() => void update(false)}>Turn off alerts</button>
-    {status && <p role="status" className="w-full">{status}</p>}
+  return <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-muted">
+    <button type="button" className="action-secondary" disabled={busy} onClick={() => void update(true)}>Enable alerts</button>
+    <button type="button" className="min-h-11 font-bold text-pitch hover:underline disabled:opacity-60" disabled={busy} onClick={() => void update(false)}>Turn off</button>
+    {status && <p role="status" className="w-full text-sm">{status}</p>}
   </div>;
 }

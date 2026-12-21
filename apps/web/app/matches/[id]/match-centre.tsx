@@ -1,15 +1,21 @@
 "use client";
 
 import type { BallEvent, ChatMessage, LeaderboardEntry, MatchComment, MatchSnapshot, RoomEvent } from "@krikbuzz/contracts";
+import { Activity, ArrowLeft, ArrowRight, BarChart3, Bell, ClipboardList, MessageCircle, Radio, Sparkles, Target } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
+import { BallChip, TeamMark } from "../../_matches/visuals";
 import { useLiveMatch, useRoom } from "./live-client";
 import type { MatchTab } from "./page";
 import { AskPanel, ChatPanel, LeaderboardPanel, panelClass, PredictionPanel, ScorecardPanel, type Scorecard } from "./panels";
 import { WicketAlerts } from "./wicket-alerts";
 
-const labels: Record<MatchTab, string> = { live: "Live", scorecard: "Scorecard", predictions: "Predictions", leaderboard: "Leaderboard", chat: "Chat", ask: "Ask" };
+const tabs = {
+  live: { label: "Live", Icon: Radio }, scorecard: { label: "Scorecard", Icon: ClipboardList },
+  predictions: { label: "Predictions", Icon: Target }, leaderboard: { label: "Leaderboard", Icon: BarChart3 },
+  chat: { label: "Chat", Icon: MessageCircle }, ask: { label: "Ask", Icon: Sparkles }
+} satisfies Record<MatchTab, { label: string; Icon: typeof Radio }>;
 
 async function read<T>(path: string): Promise<T | undefined> {
   try {
@@ -38,15 +44,16 @@ function summarizeBall(ball: BallEvent) {
 
 function LiveFeed({ balls, comments }: { balls: BallEvent[]; comments: MatchComment[] }) {
   const bySequence = new Map(comments.map((comment) => [comment.seq, comment]));
-  return <section className={panelClass}>
-    <h2 className="text-2xl font-semibold">Ball by ball</h2>
-    {!balls.length ? <p className="mt-3 text-muted">The first delivery will appear here.</p> :
-      <ol className="mt-3 divide-y divide-divider">{[...balls].reverse().map((ball) => {
+  return <section className="surface overflow-hidden">
+    <div className="flex items-center gap-2.5 border-b border-divider px-5 py-4 sm:px-6"><Activity size={20} className="text-pitch" aria-hidden="true" /><h2 className="text-xl font-extrabold tracking-[-.04em]">Ball by ball</h2></div>
+    {!balls.length ? <p className="px-5 py-4 text-sm text-muted">The first delivery will appear here.</p> :
+      <ol className="divide-y divide-divider" aria-label="Recent deliveries">{[...balls].reverse().map((ball) => {
         const comment = bySequence.get(ball.seq);
-        return <li key={ball.seq} data-ball-seq={ball.seq} className="grid grid-cols-[3.5rem_1fr] gap-2 py-3 text-sm">
-          <span className="font-medium tabular-nums text-pitch" title={`Delivery ${ball.seq}`}>{ball.over - 1}.{ball.ballInOver}</span>
-          <div><p className={ball.wicket ? "font-semibold" : ""}>{comment?.text ?? summarizeBall(ball)}</p>
-            <p className="mt-0.5 text-xs text-muted">{ball.bowler} to {ball.batter}{comment?.generated ? " · AI commentary" : ""}</p></div>
+        return <li key={ball.seq} data-ball-seq={ball.seq} className="grid grid-cols-[2.2rem_2rem_minmax(0,1fr)] items-start gap-2.5 px-5 py-3.5 text-sm first:bg-soft sm:grid-cols-[2.75rem_2rem_minmax(0,1fr)] sm:gap-3 sm:px-6">
+          <span className="pt-1.5 text-xs font-extrabold tabular-nums text-muted" title={`Delivery ${ball.seq}`}>{ball.over - 1}.{ball.ballInOver}</span>
+          <BallChip ball={ball} />
+          <div className="pt-0.5"><p className={ball.wicket ? "font-extrabold" : "font-bold"}>{comment?.text ?? summarizeBall(ball)}</p>
+            <p className="mt-1 text-xs leading-relaxed font-semibold text-muted">{ball.bowler} to {ball.batter}{comment?.generated ? " · AI commentary" : ""}</p></div>
         </li>;
       })}</ol>}
   </section>;
@@ -105,42 +112,88 @@ export function MatchCentre({ initial, socketOrigin, initialTab }: { initial: Ma
   }, [base, tab, snapshot.score?.run]);
 
   function switchTab(next: MatchTab) {
+    if (tab === next) return;
     setTab(next);
     const url = new URL(window.location.href);
     if (next === "live") url.searchParams.delete("tab");
     else url.searchParams.set("tab", next);
-    window.history.replaceState(null, "", url);
+    window.history.pushState(null, "", url);
   }
+
+  useEffect(() => {
+    function restoreTab() {
+      const next = new URL(window.location.href).searchParams.get("tab");
+      setTab((Object.keys(tabs) as MatchTab[]).find((key) => key === next) ?? "live");
+    }
+    window.addEventListener("popstate", restoreTab);
+    return () => window.removeEventListener("popstate", restoreTab);
+  }, []);
 
   const { score, match } = snapshot;
   const updated = snapshot.balls.at(-1)?.recordedAt;
-  return <div className="space-y-5">
-    <Link className="text-sm text-pitch underline" href="/">All matches</Link>
-    <header className="rounded-2xl bg-pitch p-6 text-white sm:p-8">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h1 className="text-2xl font-semibold">{match.title}</h1>
-        <span role="status" className="text-sm text-green-100">{connection}</span>
+  return <div className="space-y-5 lg:space-y-6">
+    <Link className="inline-flex min-h-8 items-center gap-2 text-sm font-bold text-pitch hover:underline" href="/#matches"><ArrowLeft size={16} aria-hidden="true" /> All matches</Link>
+    <header className="score-grid overflow-hidden rounded-[1.4rem] text-white">
+      <div className="px-5 pt-5 pb-6 sm:px-8 sm:pt-7 sm:pb-8">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <h1 className="text-[1.15rem] font-extrabold tracking-[-.035em] text-[#e2f0e7] sm:text-xl">{match.title}</h1>
+          <span role="status" className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/20 bg-black/15 px-3 py-1.5 text-xs font-bold text-[#ecf5ed]"><span className={`size-1.5 rounded-full ${connection === "Live connection" ? "bg-lime" : "bg-[#ffcf88]"}`} />{connection}</span>
+        </div>
+        {match.simulated && <p className="mt-1 text-xs font-semibold text-[#b7d6c3]">Simulated T20</p>}
+        {score ? <div className="mt-6 grid gap-5 sm:mt-7 sm:grid-cols-2 sm:items-center sm:gap-8">
+          <div className="flex items-center gap-3 sm:gap-4">
+            <TeamMark name={score.battingTeam} />
+            <div className="min-w-0">
+              <p className="text-sm font-extrabold text-[#e5f3e9] sm:text-base">{score.battingTeam}</p>
+              <p className="mt-1 text-[clamp(2.65rem,7vw,4rem)] leading-none font-extrabold tracking-[-.075em] tabular-nums" data-match-seq={snapshot.head}>{score.runs}/{score.wickets} <span className="ml-1 align-middle text-sm tracking-normal text-[#c5e0cd]">({score.overs})</span></p>
+            </div>
+          </div>
+          <div className="flex items-center gap-3 border-t border-white/15 pt-4 sm:gap-4 sm:border-t-0 sm:border-l sm:py-2 sm:pl-8">
+            <TeamMark name={score.bowlingTeam} />
+            <div className="min-w-0"><p className="text-sm font-extrabold text-[#e5f3e9] sm:text-base">{score.bowlingTeam}</p>
+              <p className="mt-1 text-sm font-medium text-[#c5e0cd]">{score.target === null ? "Fielding" : `${score.target - 1} runs in the first innings`}</p></div>
+          </div>
+        </div> : <p className="mt-6 text-lg font-bold text-[#e5f3e9]">Waiting for the first ball.</p>}
       </div>
-      {match.simulated && <p className="mt-1 text-xs text-green-100">Simulated T20</p>}
-      {score ? <div className="mt-6">
-        <p className="text-sm text-green-100">Innings {score.innings} · {score.battingTeam} batting</p>
-        <p className="mt-1 text-5xl font-bold tabular-nums" data-match-seq={snapshot.head}>{score.runs}/{score.wickets}</p>
-        <p className="mt-2 text-sm text-green-100">{score.overs} overs · Run rate {score.runRate === null ? "—" : score.runRate.toFixed(2)}{score.target !== null ? ` · Target ${score.target}` : ""}</p>
-        {score.result && <p className="mt-2 font-medium">{score.result}</p>}
-      </div> : <p className="mt-5 text-green-100">Waiting for the first ball.</p>}
-      {updated && <p className="mt-3 text-xs text-green-100">Last ball <time dateTime={updated}>{updated.slice(11, 19)} UTC</time></p>}
-      <WicketAlerts base={base} />
+      {score && <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-white/15 bg-black/15 px-5 py-3.5 sm:px-8">
+        <p className="text-sm font-extrabold text-lime">{score.result ?? (score.target === null ? `Innings ${score.innings} · ${score.battingTeam} batting` : `${score.battingTeam} need ${Math.max(0, score.target - score.runs)} runs from ${120 - score.legalBalls} balls`)}</p>
+        <p className="text-xs font-bold text-[#e0ede3]">Run rate <span className="ml-1 text-white tabular-nums">{score.runRate === null ? "—" : score.runRate.toFixed(2)}</span></p>
+      </div>}
     </header>
-    <nav aria-label="Match sections" className="flex flex-wrap gap-2">
-      {(Object.entries(labels) as [MatchTab, string][]).map(([key, label]) => <button key={key} type="button" aria-pressed={tab === key}
-        className={`rounded-lg px-3 py-2 text-sm font-medium ${tab === key ? "bg-pitch text-white" : "border border-divider bg-white text-pitch"}`}
-        onClick={() => switchTab(key)}>{label}</button>)}
+    <nav aria-label="Match sections" className="surface grid grid-cols-3 gap-1 p-1.5 sm:flex sm:flex-wrap sm:gap-2 sm:p-2">
+      {(Object.keys(tabs) as MatchTab[]).map((key) => {
+        const { label, Icon } = tabs[key];
+        return <button key={key} type="button" aria-pressed={tab === key}
+          className={`flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl px-1 text-xs font-extrabold transition sm:px-4 sm:text-sm ${tab === key ? "bg-mint text-pitch" : "text-muted hover:bg-paper hover:text-pitch"}`}
+          onClick={() => switchTab(key)}><Icon size={17} className="hidden sm:block" aria-hidden="true" />{label}</button>;
+      })}
     </nav>
-    {tab === "live" && <LiveFeed balls={snapshot.balls} comments={comments} />}
-    {tab === "scorecard" && <ScorecardPanel card={card} unavailable={cardUnavailable} />}
-    {tab === "predictions" && <PredictionPanel base={base} target={snapshot.predictionTarget} score={score} />}
-    {tab === "leaderboard" && <LeaderboardPanel rankings={rankings} />}
-    {tab === "chat" && <ChatPanel base={base} messages={chat} onMessage={addMessage} />}
-    {tab === "ask" && <AskPanel base={base} />}
+    <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.85fr)_minmax(0,1fr)] lg:gap-7">
+      <div className="min-w-0">
+        {tab === "live" && <LiveFeed balls={snapshot.balls} comments={comments} />}
+        {tab === "scorecard" && <ScorecardPanel card={card} unavailable={cardUnavailable} />}
+        {tab === "predictions" && <PredictionPanel base={base} target={snapshot.predictionTarget} score={score} />}
+        {tab === "leaderboard" && <LeaderboardPanel rankings={rankings} />}
+        {tab === "chat" && <ChatPanel base={base} messages={chat} onMessage={addMessage} />}
+        {tab === "ask" && <AskPanel base={base} />}
+      </div>
+      <aside aria-label="Match updates" className="space-y-4">
+        <section className={panelClass}>
+          <h2 className="text-lg font-extrabold tracking-[-.035em]">Recent deliveries</h2>
+          {snapshot.balls.length ? <div className="mt-3 flex flex-wrap items-center gap-1.5">{snapshot.balls.slice(-6).map((ball) => <BallChip key={ball.seq} ball={ball} />)}</div> : <p className="mt-2 text-sm text-muted">Waiting for play.</p>}
+          {updated && <p className="mt-3 text-xs font-semibold text-muted">Last ball at <time dateTime={updated}>{updated.slice(11, 19)} UTC</time></p>}
+        </section>
+        {tab !== "predictions" && <section className={`${panelClass} bg-soft!`}>
+          <Target className="mb-2.5 text-pitch" size={21} aria-hidden="true" />
+          <h2 className="text-lg font-extrabold tracking-[-.035em]">Next-over prediction</h2>
+          <p className="mt-1.5 text-sm leading-relaxed text-muted">{snapshot.predictionTarget ? `Innings ${snapshot.predictionTarget.innings}, over ${snapshot.predictionTarget.over} is open.` : "The next prediction opens when the next over is known."}</p>
+          {snapshot.predictionTarget && <button className="action-secondary mt-4" type="button" onClick={() => switchTab("predictions")}>Make a prediction <ArrowRight size={15} aria-hidden="true" /></button>}
+        </section>}
+        <section className={panelClass}>
+          <h2 className="flex items-center gap-2 text-lg font-extrabold tracking-[-.035em]"><Bell className="text-pitch" size={18} aria-hidden="true" /> Wicket alerts</h2>
+          <WicketAlerts base={base} />
+        </section>
+      </aside>
+    </div>
   </div>;
 }

@@ -25,10 +25,10 @@ export function Simulate({ matchId }: { matchId: string }) {
   }
 
   return <div className="mt-5 space-y-3">
-    <button type="button" className="rounded-lg bg-pitch px-4 py-2 text-white disabled:opacity-60" onClick={append} disabled={pending}>
+    <button type="button" className="action-primary" onClick={append} disabled={pending}>
       {pending ? "Adding delivery…" : "Add delivery"}</button>
     {message && <p role="status">{message}</p>}
-    {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
+    {error && <p role="alert" className="text-sm text-danger">{error}</p>}
     <Link className="block text-sm underline" href={`/matches/${matchId}`}>View match</Link>
   </div>;
 }

@@ -1,4 +1,4 @@
-const shell = "krikbuzz-offline-v1";
+const shell = "krikbuzz-offline-v2";
 const cards = "krikbuzz-scorecards-v1";
 
 self.addEventListener("install", (event) => {
@@ -7,7 +7,7 @@ self.addEventListener("install", (event) => {
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(caches.delete("krikbuzz-offline-v1").then(() => self.clients.claim()));
 });
 
 self.addEventListener("fetch", (event) => {
@@ -16,9 +16,9 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET" || url.origin !== self.location.origin) return;
 
   if (request.mode === "navigate" && /^\/matches\/[\w-]+\/?$/.test(url.pathname)) {
-    event.respondWith(fetch(request).catch(() => caches.match("/offline-scorecard.html")));
+    event.respondWith(fetch(request).catch(async () => (await caches.open(shell)).match("/offline-scorecard.html")));
   } else if (url.pathname === "/offline-scorecard.js") {
-    event.respondWith(caches.match(request).then((response) => response ?? fetch(request)));
+    event.respondWith(caches.open(shell).then(async (cache) => await cache.match(request) ?? fetch(request)));
   } else if (/^\/api\/matches\/[\w-]+\/scorecard$/.test(url.pathname) && !url.search) {
     event.respondWith((async () => {
       try {
