@@ -1,0 +1,23 @@
+{
+  "name": "@krikbuzz/db",
+  "private": true,
+  "type": "module",
+  "exports": "./dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "generate": "drizzle-kit generate",
+    "migrate": "node --env-file-if-exists=../../.env dist/migrate.js"
+  },
+  "dependencies": {
+    "@krikbuzz/contracts": "workspace:*",
+    "drizzle-orm": "0.45.4",
+    "pg": "^8.22.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "@types/pg": "^8",
+    "drizzle-kit": "0.31.11",
+    "typescript": "5.9.3"
+  }
+}
