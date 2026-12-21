@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { commentaryFor, formatDelivery, geminiConfigured, inningsHighlights } from "@krikbuzz/ai";
+import { commentaryFor, formatDelivery, geminiConfigured, GeminiUnavailable, inningsHighlights } from "@krikbuzz/ai";
 import { ballChannel, roomChannel, trustedPushEndpoint, type BallEvent } from "@krikbuzz/contracts";
 import { openDatabase, type WorkItem, type WorkKind } from "@krikbuzz/db";
 import { Redis } from "ioredis";
@@ -75,9 +75,12 @@ async function processJob(job: WorkItem) {
     if (highlights) await db.jobs.saveSummary(job, { run: ball.run, innings: ball.innings, highlights });
     else await db.jobs.fail(job);
   } else {
-    let generated: { text: string; model: string } | null = null;
-    if (generateBallCommentary) generated = await commentaryFor(ball).catch(() => null);
-    const retryAfter = !generated && generateBallCommentary ? Math.min(120_000, 2_000 * 2 ** job.attempts) : undefined;
+    let retryAfter: number | undefined;
+    const generated = generateBallCommentary ? await commentaryFor(ball).catch((error: unknown) => {
+      const jobDelay = Math.min(120_000, 2_000 * 2 ** job.attempts);
+      retryAfter = error instanceof GeminiUnavailable ? Math.max(jobDelay, error.retryAfterMs) : jobDelay;
+      return null;
+    }) : null;
     await db.jobs.saveComment(job, { seq: ball.seq, text: generated?.text ?? formatDelivery(ball), generated: Boolean(generated) },
       generated?.model ?? null, retryAfter);
   }

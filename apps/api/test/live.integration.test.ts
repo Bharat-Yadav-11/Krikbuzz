@@ -58,6 +58,10 @@ if (databaseUrl && redisUrl) {
       const properties = body.generationConfig.responseJsonSchema.properties;
       if (properties.rejected) {
         const { message } = JSON.parse(body.contents[0].parts[0].text);
+        if (message === "Approved message 0" && request.url?.includes("/test-primary:generateContent")) {
+          response.writeHead(429).end();
+          return;
+        }
         switch (message) {
           case "Blocked prompt": response.end(JSON.stringify({ promptFeedback: { blockReason: "SAFETY" } })); return;
           case "Blocked candidate": response.end(JSON.stringify({ candidates: [{ finishReason: "SAFETY" }] })); return;
@@ -71,7 +75,7 @@ if (databaseUrl && redisUrl) {
         : properties.intent ? { intent: "unsupported" } : { contextFirst: true };
       response.end(JSON.stringify(geminiReply(plan)));
     });
-    const providerKeys = ["GEMINI_API_KEY", "GEMINI_API_ORIGIN", "VAPID_PUBLIC_KEY"] as const;
+    const providerKeys = ["GEMINI_API_KEY", "GEMINI_API_ORIGIN", "GEMINI_MODEL", "GEMINI_FALLBACK_MODELS", "VAPID_PUBLIC_KEY"] as const;
     const priorEnv = providerKeys.map((key) => process.env[key]);
     const session = (token: string) => ({ authorization: `Bearer ${token}` });
     let admin: AuthResponse;
@@ -108,6 +112,8 @@ if (databaseUrl && redisUrl) {
       if (typeof address !== "object" || !address) throw new Error("Test provider failed to listen");
       process.env.GEMINI_API_KEY = "test-provider";
       process.env.GEMINI_API_ORIGIN = `http://127.0.0.1:${address.port}`;
+      process.env.GEMINI_MODEL = "test-primary";
+      process.env.GEMINI_FALLBACK_MODELS = "test-fallback";
       process.env.VAPID_PUBLIC_KEY = "test-public-key";
       for (const app of apps) {
         app.register(authRoutes, { prefix: "/api/auth", store: db.auth, checkRateLimit: async () => 0, origins: new Set<string>(), secureCookies: false });
@@ -210,6 +216,7 @@ if (databaseUrl && redisUrl) {
       if (!ball) throw new Error("Delivery was not persisted");
       const line = await commentaryFor(ball);
       expect(line.text).toContain(`${ball.score.runs}/${ball.score.wickets}`);
+      expect(line.model).toBe("test-fallback");
       await db.jobs.saveComment(job, { seq: ball.seq, text: line.text, generated: true }, line.model);
       expect((await sut.inject(`${base}/commentary`)).json().comments).toContainEqual({ seq: ball.seq, text: line.text, generated: true });
       expect(await inningsHighlights(snapshot.balls)).toHaveLength(3);
@@ -230,6 +237,14 @@ if (databaseUrl && redisUrl) {
         expect(response.json()).toEqual({ error: "MODERATION_UNAVAILABLE" });
       }
       expect((await sut.inject(`${base}/chat`)).json()).toEqual(history);
+      const snapshot = (await sut.inject(`${base}/snapshot`)).json<MatchSnapshot>();
+      const ask = { method: "POST" as const, url: `${base}/ask`, headers: session(user.token) };
+      const answer = await sut.inject({ ...ask, payload: { question: "What is the current score?" } });
+      expect(answer.statusCode).toBe(200);
+      expect(answer.json()).toMatchObject({ answer: expect.stringContaining(`${snapshot.score?.runs} runs`), asOfSeq: snapshot.head });
+      const unclear = await sut.inject({ ...ask, payload: { question: "Where do things stand?" } });
+      expect(unclear.json().answer).toContain("Try asking for the current score");
+      expect(await inningsHighlights(snapshot.balls)).toHaveLength(3);
     });
 
     it("commits one scheduled delivery when two workers attempt the same tick", async () => {
