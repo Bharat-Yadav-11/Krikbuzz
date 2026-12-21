@@ -12,6 +12,7 @@
     "typecheck": "pnpm --filter \"./packages/**\" build && pnpm -r typecheck",
     "test": "pnpm --filter \"./packages/**\" build && pnpm -r test",
     "db:generate": "pnpm --filter @krikbuzz/db generate",
-    "db:migrate": "pnpm --filter @krikbuzz/db... build && pnpm --filter @krikbuzz/db migrate"
+    "db:migrate": "pnpm --filter @krikbuzz/db... build && pnpm --filter @krikbuzz/db migrate",
+    "auth:role": "pnpm --filter @krikbuzz/api... build && pnpm --filter @krikbuzz/api auth:role"
   }
 }

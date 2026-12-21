@@ -40,3 +40,10 @@ export const matchesResponseSchema = {
     }
   }
 } as const;
+
+export const userRoles = ["fan", "admin"] as const;
+export type UserRole = (typeof userRoles)[number];
+export type AuthUser = { id: string; email: string; name: string; role: UserRole };
+export type AuthResponse = { token: string; user: AuthUser };
+export type LoginInput = { email: string; password: string };
+export type SignupInput = LoginInput & { name: string };

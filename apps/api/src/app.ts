@@ -10,7 +10,10 @@ import type { openDatabase } from "@krikbuzz/db";
 type MatchStore = Pick<ReturnType<typeof openDatabase>, "checkReadiness" | "listMatches">;
 
 export function createApp(store: MatchStore, options: FastifyServerOptions = {}) {
-  const app = Fastify(options);
+  const app = Fastify({
+    ajv: { customOptions: { removeAdditional: false, coerceTypes: false } },
+    ...options
+  });
 
   app.get<{ Reply: HealthResponse }>("/api/health", {
     schema: { response: { 200: healthResponseSchema } }
