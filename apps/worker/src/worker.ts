@@ -12,6 +12,7 @@ if (!DATABASE_URL || !REDIS_URL) throw new Error("DATABASE_URL and REDIS_URL are
 if (mode !== "core" && process.env.NODE_ENV === "production" && !geminiConfigured()) {
   throw new Error("GEMINI_API_KEY is required for the production AI worker");
 }
+const generateBallCommentary = geminiConfigured() && process.env.GEMINI_BALL_COMMENTARY !== "false";
 
 const db = openDatabase(DATABASE_URL);
 db.onIdleError(() => console.warn("Worker database connection unavailable"));
@@ -75,8 +76,8 @@ async function processJob(job: WorkItem) {
     else await db.jobs.fail(job);
   } else {
     let generated: { text: string; model: string } | null = null;
-    if (geminiConfigured()) generated = await commentaryFor(ball).catch(() => null);
-    const retryAfter = !generated && geminiConfigured() ? Math.min(120_000, 2_000 * 2 ** job.attempts) : undefined;
+    if (generateBallCommentary) generated = await commentaryFor(ball).catch(() => null);
+    const retryAfter = !generated && generateBallCommentary ? Math.min(120_000, 2_000 * 2 ** job.attempts) : undefined;
     await db.jobs.saveComment(job, { seq: ball.seq, text: generated?.text ?? formatDelivery(ball), generated: Boolean(generated) },
       generated?.model ?? null, retryAfter);
   }

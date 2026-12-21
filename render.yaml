@@ -45,8 +45,6 @@ services:
         fromService: { name: krikbuzz-valkey, type: keyvalue, property: connectionString }
       - key: WEB_ORIGINS
         sync: false
-      - key: OPENAI_API_KEY
-        sync: false
       - key: GEMINI_API_KEY
         sync: false
 

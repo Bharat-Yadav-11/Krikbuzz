@@ -27,6 +27,10 @@ function client<T>(origin: string, path: string) {
   return { socket, frames, ready };
 }
 
+function geminiReply(verdict: object, finishReason = "STOP") {
+  return { candidates: [{ finishReason, content: { parts: [{ text: JSON.stringify(verdict) }] } }] };
+}
+
 async function until(predicate: () => boolean, timeout = 1_200) {
   const deadline = Date.now() + timeout;
   while (!predicate() && Date.now() < deadline) await sleep(10);
@@ -47,16 +51,27 @@ if (databaseUrl && redisUrl) {
       for await (const chunk of request) chunks.push(chunk as Buffer);
       const body = JSON.parse(Buffer.concat(chunks).toString());
       response.setHeader("content-type", "application/json");
-      if (request.url === "/v1/moderations") {
-        response.end(JSON.stringify({ results: [{ flagged: body.input === "Test rejection" }] }));
+      if (!request.url?.match(/^\/v1beta\/models\/[^/]+:generateContent$/) || request.headers["x-goog-api-key"] !== "test-provider") {
+        response.writeHead(400).end();
         return;
       }
       const properties = body.generationConfig.responseJsonSchema.properties;
+      if (properties.rejected) {
+        const { message } = JSON.parse(body.contents[0].parts[0].text);
+        switch (message) {
+          case "Blocked prompt": response.end(JSON.stringify({ promptFeedback: { blockReason: "SAFETY" } })); return;
+          case "Blocked candidate": response.end(JSON.stringify({ candidates: [{ finishReason: "SAFETY" }] })); return;
+          case "Invalid verdict": response.end(JSON.stringify(geminiReply({ rejected: "false" }))); return;
+          case "Incomplete verdict": response.end(JSON.stringify(geminiReply({ rejected: false }, "MAX_TOKENS"))); return;
+          case "Quota exhausted": response.writeHead(429).end(); return;
+          default: response.end(JSON.stringify(geminiReply({ rejected: message === "Test rejection" }))); return;
+        }
+      }
       const plan = properties.variant ? { variant: "score" } : properties.indices ? { indices: [0, 1, 2] }
         : properties.intent ? { intent: "unsupported" } : { contextFirst: true };
-      response.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(plan) }] } }] }));
+      response.end(JSON.stringify(geminiReply(plan)));
     });
-    const providerKeys = ["OPENAI_API_KEY", "MODERATION_API_ORIGIN", "GEMINI_API_KEY", "GEMINI_API_ORIGIN", "VAPID_PUBLIC_KEY"] as const;
+    const providerKeys = ["GEMINI_API_KEY", "GEMINI_API_ORIGIN", "VAPID_PUBLIC_KEY"] as const;
     const priorEnv = providerKeys.map((key) => process.env[key]);
     const session = (token: string) => ({ authorization: `Bearer ${token}` });
     let admin: AuthResponse;
@@ -91,10 +106,8 @@ if (databaseUrl && redisUrl) {
       await new Promise<void>((resolve) => fakeProvider.listen(0, "127.0.0.1", resolve));
       const address = fakeProvider.address();
       if (typeof address !== "object" || !address) throw new Error("Test provider failed to listen");
-      process.env.OPENAI_API_KEY = "test-provider";
       process.env.GEMINI_API_KEY = "test-provider";
-      process.env.MODERATION_API_ORIGIN = `http://127.0.0.1:${address.port}`;
-      process.env.GEMINI_API_ORIGIN = process.env.MODERATION_API_ORIGIN;
+      process.env.GEMINI_API_ORIGIN = `http://127.0.0.1:${address.port}`;
       process.env.VAPID_PUBLIC_KEY = "test-public-key";
       for (const app of apps) {
         app.register(authRoutes, { prefix: "/api/auth", store: db.auth, checkRateLimit: async () => 0, origins: new Set<string>(), secureCookies: false });
@@ -201,6 +214,23 @@ if (databaseUrl && redisUrl) {
       expect((await sut.inject(`${base}/commentary`)).json().comments).toContainEqual({ seq: ball.seq, text: line.text, generated: true });
       expect(await inningsHighlights(snapshot.balls)).toHaveLength(3);
     }, 15_000);
+
+    it("keeps chat unpublished when Gemini blocks or cannot classify it", async () => {
+      const user = await register();
+      const request = { method: "POST" as const, url: `${base}/chat`, headers: session(user.token) };
+      const history = (await sut.inject(`${base}/chat`)).json();
+      for (const text of ["Blocked prompt", "Blocked candidate"]) {
+        const response = await sut.inject({ ...request, payload: { text } });
+        expect(response.statusCode).toBe(422);
+        expect(response.json()).toEqual({ error: "MESSAGE_REJECTED" });
+      }
+      for (const text of ["Invalid verdict", "Incomplete verdict", "Quota exhausted"]) {
+        const response = await sut.inject({ ...request, payload: { text } });
+        expect(response.statusCode).toBe(503);
+        expect(response.json()).toEqual({ error: "MODERATION_UNAVAILABLE" });
+      }
+      expect((await sut.inject(`${base}/chat`)).json()).toEqual(history);
+    });
 
     it("commits one scheduled delivery when two workers attempt the same tick", async () => {
       const head = await db.live.head("demo");

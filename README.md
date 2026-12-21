@@ -21,8 +21,8 @@ Open `/matches/demo` for the live view, scorecard, predictions, leaderboard, fan
 
 ### Providers and optional features
 
-- Set `GEMINI_API_KEY` in the root `.env` to enable generated commentary, three-highlight innings summaries and model-assisted Ask. `GEMINI_MODEL` can select another structured-output Gemini model. Stored scores and deterministic commentary remain available during a provider outage.
-- Set `OPENAI_API_KEY` to enable chat moderation. The API holds submissions until the classifier accepts them. When moderation is unavailable, chat reads still work and posting returns a retryable error.
+- Set `GEMINI_API_KEY` in the root `.env` to enable chat moderation, generated commentary, innings summaries and model-assisted Ask. `GEMINI_MODEL` can select another structured-output Gemini model. The API publishes chat only after approval. When moderation is unavailable, chat reads still work and posting returns a retryable error.
+- On the free tier, set `GEMINI_BALL_COMMENTARY=false` in the root `.env` to use commentary built from match data and leave Gemini quota for chat, innings summaries and Ask. Restart `pnpm dev` after changing local settings.
 - The scoreboard can open a saved scorecard when offline. View the Scorecard tab online to save it in a browser with service worker support. Voice Ask uses browser speech recognition when available.
 - Web Push is opt-in. Generate VAPID keys using `pnpm --filter @krikbuzz/worker exec web-push generate-vapid-keys`. Set `VAPID_PUBLIC_KEY` on the API and `VAPID_SUBJECT`, `VAPID_PUBLIC_KEY`, and `VAPID_PRIVATE_KEY` on the AI worker. Use HTTPS on the deployed site. Keep the private key out of Git and browser environment variables.
 
