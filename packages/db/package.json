@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@krikbuzz/contracts": "workspace:*",
+    "@krikbuzz/cricket": "workspace:*",
     "drizzle-orm": "0.45.4",
     "pg": "^8.22.0"
   },

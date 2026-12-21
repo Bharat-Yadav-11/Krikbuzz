@@ -1,0 +1,227 @@
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import { setTimeout as sleep } from "node:timers/promises";
+import { commentaryFor, inningsHighlights } from "@krikbuzz/ai";
+import { ballChannel, roomChannel, type AuthResponse, type BallEvent, type MatchSnapshot, type RoomEvent } from "@krikbuzz/contracts";
+import { openDatabase } from "@krikbuzz/db";
+import { Redis } from "ioredis";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { WebSocket } from "ws";
+
+import { createApp } from "../src/app.js";
+import { authRoutes } from "../src/auth/routes.js";
+import { chatRateLimit } from "../src/live/chat-rate.js";
+import { registerHub } from "../src/live/hub.js";
+import { matchRoutes } from "../src/live/routes.js";
+
+const databaseUrl = process.env.MATCH_TEST_DATABASE_URL;
+const redisUrl = process.env.AUTH_TEST_REDIS_URL;
+const base = "/api/matches/demo";
+
+function client<T>(origin: string, path: string) {
+  const socket = new WebSocket(origin.replace("http:", "ws:") + path);
+  const frames: { value: T; arrived: number }[] = [];
+  socket.on("message", (message) => frames.push({ value: JSON.parse(message.toString()) as T, arrived: Date.now() }));
+  const ready = new Promise<void>((resolve, reject) => { socket.once("open", resolve); socket.once("error", reject); });
+  socket.on("error", () => socket.terminate());
+  return { socket, frames, ready };
+}
+
+async function until(predicate: () => boolean, timeout = 1_200) {
+  const deadline = Date.now() + timeout;
+  while (!predicate() && Date.now() < deadline) await sleep(10);
+  expect(predicate()).toBe(true);
+}
+
+if (databaseUrl && redisUrl) {
+  describe("live match modules with PostgreSQL and Valkey", () => {
+    const db = openDatabase(databaseUrl);
+    const redis = new Redis(redisUrl, { lazyConnect: true });
+    const namespace = `test-${randomUUID()}`;
+    const apps = [createApp(db), createApp(db)];
+    const sut = apps[0]!;
+    const origins: string[] = [];
+    const sockets: WebSocket[] = [];
+    const fakeProvider = createServer(async (request, response) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk as Buffer);
+      const body = JSON.parse(Buffer.concat(chunks).toString());
+      response.setHeader("content-type", "application/json");
+      if (request.url === "/v1/moderations") {
+        response.end(JSON.stringify({ results: [{ flagged: body.input === "Test rejection" }] }));
+        return;
+      }
+      const properties = body.generationConfig.responseJsonSchema.properties;
+      const plan = properties.variant ? { variant: "score" } : properties.indices ? { indices: [0, 1, 2] }
+        : properties.intent ? { intent: "unsupported" } : { contextFirst: true };
+      response.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(plan) }] } }] }));
+    });
+    const providerKeys = ["OPENAI_API_KEY", "MODERATION_API_ORIGIN", "GEMINI_API_KEY", "GEMINI_API_ORIGIN", "VAPID_PUBLIC_KEY"] as const;
+    const priorEnv = providerKeys.map((key) => process.env[key]);
+    const session = (token: string) => ({ authorization: `Bearer ${token}` });
+    let admin: AuthResponse;
+    let fan: AuthResponse;
+
+    async function register() {
+      const payload = { email: `${randomUUID()}@example.test`, name: "Test Fan", password: "password123" };
+      const response = await sut.inject({ method: "POST", url: "/api/auth/signup", payload });
+      expect(response.statusCode).toBe(201);
+      return response.json<AuthResponse>();
+    }
+
+    async function simulate(key?: string) {
+      const headers: Record<string, string> = session(admin.token);
+      if (key) headers["idempotency-key"] = key;
+      const response = await sut.inject({ method: "POST", url: `${base}/simulate`, headers });
+      expect(response.statusCode).toBe(200);
+      return response.json<{ ball: BallEvent }>().ball;
+    }
+
+    async function relay() {
+      for (const row of await db.jobs.claimNotifications(100)) {
+        const channel = row.event.type === "ball" ? ballChannel(namespace, row.matchId) : roomChannel(namespace, row.matchId);
+        await redis.publish(channel, JSON.stringify(row.event));
+        if (row.lease) await db.jobs.acknowledgeNotification(row.id, row.lease);
+      }
+    }
+
+    beforeAll(async () => {
+      expect(await db.live.head("demo")).toBe(0);
+      await redis.connect();
+      await new Promise<void>((resolve) => fakeProvider.listen(0, "127.0.0.1", resolve));
+      const address = fakeProvider.address();
+      if (typeof address !== "object" || !address) throw new Error("Test provider failed to listen");
+      process.env.OPENAI_API_KEY = "test-provider";
+      process.env.GEMINI_API_KEY = "test-provider";
+      process.env.MODERATION_API_ORIGIN = `http://127.0.0.1:${address.port}`;
+      process.env.GEMINI_API_ORIGIN = process.env.MODERATION_API_ORIGIN;
+      process.env.VAPID_PUBLIC_KEY = "test-public-key";
+      for (const app of apps) {
+        app.register(authRoutes, { prefix: "/api/auth", store: db.auth, checkRateLimit: async () => 0, origins: new Set<string>(), secureCookies: false });
+        app.register(matchRoutes, { prefix: "/api/matches", store: db.live, fan: db.engagement, auth: db.auth, push: db.push,
+          limitChat: chatRateLimit(redis, namespace), checkRateLimit: async () => 0 });
+        registerHub(app, db.live, redis.duplicate({ lazyConnect: true }), namespace, new Set());
+        origins.push(await app.listen({ host: "127.0.0.1", port: 0 }));
+      }
+      fan = await register();
+      const account = await register();
+      await db.auth.setRole(account.user.email, "admin");
+      const login = await sut.inject({ method: "POST", url: "/api/auth/login", payload: { email: account.user.email, password: "password123" } });
+      admin = login.json<AuthResponse>();
+    }, 10_000);
+
+    afterAll(async () => {
+      for (const socket of sockets) socket.terminate();
+      await Promise.all(apps.map((app) => app.close()));
+      fakeProvider.closeAllConnections();
+      await new Promise<void>((resolve) => fakeProvider.close(() => resolve()));
+      redis.disconnect();
+      await db.close();
+      providerKeys.forEach((key, index) => { if (priorEnv[index] === undefined) delete process.env[key]; else process.env[key] = priorEnv[index]; });
+    });
+
+    it("locks predictions on first delivery, settles once, gates admin and delivers the feed to 50 clients on two hubs", async () => {
+      expect((await sut.inject({ method: "POST", url: `${base}/simulate`, headers: session(fan.token) })).statusCode).toBe(403);
+      const prediction = { method: "POST" as const, url: `${base}/predictions`, headers: session(fan.token),
+        payload: { innings: 1, over: 1, bucket: "0-5" } };
+      const committed = await Promise.all([sut.inject(prediction), sut.inject(prediction)]);
+      expect(committed.map((response) => response.statusCode).sort()).toEqual([200, 201]);
+      expect((await sut.inject({ ...prediction, payload: { ...prediction.payload, bucket: "11+" } })).statusCode).toBe(409);
+
+      const viewers = Array.from({ length: 50 }, (_, index) => client<BallEvent>(origins[index % 2]!, "/ws?matchId=demo&since=0"));
+      sockets.push(...viewers.map((viewer) => viewer.socket));
+      await Promise.all(viewers.map((viewer) => viewer.ready));
+      const start = Date.now();
+      const first = await simulate("one-delivery");
+      expect(first.seq).toBe(1);
+      await relay();
+      await until(() => viewers.every((viewer) => viewer.frames.length === 1));
+      expect(Math.max(...viewers.map((viewer) => viewer.frames[0]!.arrived - start))).toBeLessThan(1_000);
+      expect(viewers.every((viewer) => viewer.frames[0]!.value.seq === 1)).toBe(true);
+      expect((await simulate("one-delivery")).seq).toBe(first.seq);
+
+      const other = await register();
+      expect((await sut.inject({ ...prediction, headers: session(other.token) })).statusCode).toBe(409);
+      let ball = await simulate();
+      await until(() => viewers.every((viewer) => viewer.frames.some(({ value }) => value.seq === ball.seq)));
+      const lastSeen = ball.seq;
+      viewers[0]!.socket.terminate();
+      for (let count = 0; ball.score.legalBalls < 6 && count < 15; count++) ball = await simulate();
+      expect(ball.score.legalBalls).toBe(6);
+      const reconnect = client<BallEvent>(origins[1]!, `/ws?matchId=demo&since=${lastSeen}`);
+      sockets.push(reconnect.socket);
+      await reconnect.ready;
+      const next = await simulate();
+      await relay();
+      await until(() => reconnect.frames.length === next.seq - lastSeen);
+      expect(reconnect.frames.map((frame) => frame.value.seq)).toEqual(Array.from({ length: next.seq - lastSeen }, (_, index) => lastSeen + index + 1));
+
+      const stored = await sut.inject(`${base}/balls?since=${lastSeen}`);
+      expect(stored.json<{ balls: BallEvent[] }>().balls.map((event) => event.seq)).toEqual(reconnect.frames.map((frame) => frame.value.seq));
+      const snapshot = (await sut.inject(`${base}/snapshot`)).json<MatchSnapshot>();
+      expect(snapshot.head).toBe(next.seq);
+      expect(snapshot.score).toEqual(next.score);
+      const [job] = await db.jobs.claim("settle");
+      if (!job) throw new Error("Settlement work was not persisted");
+      await db.jobs.settle(job, ball);
+      await db.jobs.settle(job, ball);
+      const rank = (await sut.inject(`${base}/leaderboard`)).json<{ leaderboard: { points: number }[] }>();
+      expect(rank.leaderboard).toHaveLength(1);
+      expect(rank.leaderboard[0]?.points).toBe(ball.score.runs <= 5 ? 10 : ball.score.runs <= 10 ? 3 : 0);
+    }, 15_000);
+
+    it("moderates and fans out chat, limits attempts, and grounds Ask and commentary", async () => {
+      const viewer = client<RoomEvent>(origins[1]!, "/ws/room?matchId=demo");
+      sockets.push(viewer.socket);
+      await viewer.ready;
+      await sleep(100);
+      const request = { method: "POST" as const, url: `${base}/chat`, headers: session(fan.token) };
+      expect((await sut.inject({ ...request, payload: { text: "Test rejection" } })).statusCode).toBe(422);
+      for (let index = 0; index < 4; index++) {
+        expect((await sut.inject({ ...request, payload: { text: `Approved message ${index}` } })).statusCode).toBe(201);
+      }
+      expect((await sut.inject({ ...request, payload: { text: "Too many" } })).statusCode).toBe(429);
+      await relay();
+      await until(() => viewer.frames.filter(({ value }) => value.type === "chat").length === 4);
+      expect((await sut.inject(`${base}/chat`)).json().messages).toHaveLength(4);
+
+      const snapshot = (await sut.inject(`${base}/snapshot`)).json<MatchSnapshot>();
+      const ask = { method: "POST" as const, url: `${base}/ask`, headers: session(fan.token) };
+      const answer = (await sut.inject({ ...ask, payload: { question: "How many runs has the batting team scored?" } })).json();
+      expect(answer.answer).toContain(`${snapshot.score?.runs} runs`);
+      expect(answer.asOfSeq).toBe(snapshot.head);
+      expect((await sut.inject({ ...ask, payload: { question: "What is the stadium capacity?" } })).json().answer).toContain("isn’t available");
+      const [job] = await db.jobs.claim("commentary");
+      if (!job) throw new Error("Commentary work was not persisted");
+      const ball = await db.engagement.ball(job.matchId, job.seq);
+      if (!ball) throw new Error("Delivery was not persisted");
+      const line = await commentaryFor(ball);
+      expect(line.text).toContain(`${ball.score.runs}/${ball.score.wickets}`);
+      await db.jobs.saveComment(job, { seq: ball.seq, text: line.text, generated: true }, line.model);
+      expect((await sut.inject(`${base}/commentary`)).json().comments).toContainEqual({ seq: ball.seq, text: line.text, generated: true });
+      expect(await inningsHighlights(snapshot.balls)).toHaveLength(3);
+    }, 15_000);
+
+    it("commits one scheduled delivery when two workers attempt the same tick", async () => {
+      const head = await db.live.head("demo");
+      const results = await Promise.all([db.live.append("demo"), db.live.append("demo")]);
+      expect(results.map(({ status }) => status).sort()).toEqual(["appended", "not-due"]);
+      expect(await db.live.head("demo")).toBe(Number(head) + 1);
+    });
+
+    it("records only opt-in push endpoints from trusted providers and supports removal", async () => {
+      const headers = session(fan.token);
+      const keys = { p256dh: "A".repeat(87), auth: "A".repeat(22) };
+      const url = `${base}/push`;
+      const endpoint = `https://fcm.googleapis.com/fcm/send/test-${randomUUID()}`;
+      expect((await sut.inject({ method: "POST", url, headers, payload: { endpoint: "http://localhost", keys } })).statusCode).toBe(400);
+      expect((await sut.inject({ method: "POST", url, headers, payload: { endpoint, keys } })).statusCode).toBe(204);
+      const pending = await db.push.pending("demo", 10_000, new Date(Date.now() + 1_000), 10);
+      expect(pending.some((record) => record.endpoint === endpoint)).toBe(true);
+      expect((await sut.inject({ method: "DELETE", url, headers, payload: { endpoint } })).statusCode).toBe(204);
+      expect(await db.push.pending("demo", 10_000, new Date(Date.now() + 1_000), 10)).toHaveLength(0);
+    });
+  });
+} else {
+  it.skip("requires a fresh MATCH_TEST_DATABASE_URL and AUTH_TEST_REDIS_URL for live integration checks", () => {});
+}

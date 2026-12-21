@@ -3,6 +3,9 @@ import { Redis } from "ioredis";
 import { createApp } from "./app.js";
 import { createRateLimiter } from "./auth/rate-limit.js";
 import { authRoutes } from "./auth/routes.js";
+import { chatRateLimit } from "./live/chat-rate.js";
+import { registerHub } from "./live/hub.js";
+import { matchRoutes } from "./live/routes.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) {
@@ -43,6 +46,10 @@ void redis.connect().catch(() => undefined);
 
 app.register(authRoutes, { prefix: "/api/auth", store: db.auth,
   checkRateLimit: createRateLimiter(redis), origins, secureCookies: production });
+const namespace = process.env.REALTIME_NAMESPACE ?? "krikbuzz";
+app.register(matchRoutes, { prefix: "/api/matches", store: db.live, fan: db.engagement, auth: db.auth, push: db.push,
+  limitChat: chatRateLimit(redis, namespace), checkRateLimit: createRateLimiter(redis) });
+registerHub(app, db.live, redis.duplicate({ lazyConnect: true }), namespace, origins);
 
 db.onIdleError((err) => app.log.error({ err }, "Idle database connection failed"));
 app.addHook("onClose", async () => {

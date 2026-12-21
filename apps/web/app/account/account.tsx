@@ -63,6 +63,7 @@ export function Account() {
           <>
             <h2 className="break-words text-xl font-semibold">{account.user.name}</h2>
             <p className="break-words text-muted">{account.user.email}</p>
+            {account.user.role === "admin" && <Link className="block text-sm text-pitch underline" href="/admin/matches/demo">Simulate the demo match</Link>}
             {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
             <button type="button" onClick={logout} disabled={pending}
               className="rounded-lg border border-divider px-4 py-2 font-medium text-pitch disabled:opacity-60">

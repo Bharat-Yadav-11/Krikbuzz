@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": "./dist/index.js",
+  "dependencies": { "@krikbuzz/contracts": "workspace:*" },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",

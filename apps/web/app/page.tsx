@@ -1,4 +1,5 @@
 import type { MatchStatus, MatchesResponse } from "@krikbuzz/contracts";
+import Link from "next/link";
 
 const statusLabel: Record<MatchStatus, string> = {
   scheduled: "Scheduled",
@@ -35,7 +36,7 @@ export default async function MatchDirectory() {
             {directory.matches.map((match) => (
               <li key={match.id} className="flex flex-wrap items-start justify-between gap-3 p-6">
                 <div>
-                  <h2 className="text-lg font-semibold">{match.title}</h2>
+                  <h2 className="text-lg font-semibold"><Link className="hover:underline" href={`/matches/${match.id}`}>{match.title}</Link></h2>
                   {match.simulated && <p className="mt-1 text-sm text-muted">Simulated match</p>}
                 </div>
                 <span className="rounded-full bg-paper px-3 py-1 text-sm font-medium text-pitch">

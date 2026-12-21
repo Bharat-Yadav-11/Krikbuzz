@@ -12,14 +12,17 @@
   },
   "dependencies": {
     "@fastify/cookie": "11.1.6",
+    "@krikbuzz/ai": "workspace:*",
     "@krikbuzz/contracts": "workspace:*",
     "@krikbuzz/db": "workspace:*",
     "@node-rs/argon2": "2.2.2",
     "fastify": "5.12.10",
-    "ioredis": "6.2.0"
+    "ioredis": "6.2.0",
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@types/node": "^24",
+    "@types/ws": "^8.18.2",
     "tsx": "^4.20.6",
     "typescript": "5.9.3",
     "vitest": "^4"

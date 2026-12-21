@@ -73,3 +73,19 @@ export async function signOut() {
     currentSession = null;
   });
 }
+
+export async function fanRequest(path: string, init: RequestInit = {}) {
+  if (!currentSession) await loadAccount();
+  if (!currentSession) throw new Error("Sign in to use this feature.");
+
+  const send = (token: string) => {
+    const headers = new Headers(init.headers);
+    headers.set("Authorization", `Bearer ${token}`);
+    return fetch(path, { ...init, headers, cache: "no-store", signal: AbortSignal.timeout(10_000) });
+  };
+  const response = await send(currentSession.token);
+  if (response.status !== 401) return response;
+  await loadAccount();
+  if (!currentSession) throw new Error("Sign in to continue.");
+  return send(currentSession.token);
+}
