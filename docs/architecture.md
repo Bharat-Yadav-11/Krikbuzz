@@ -45,7 +45,7 @@ Start with two always-on HTTP/hub replicas, a core worker with a standby and a s
 | `/matches/[id]?tab=leaderboard`     | Run standings and authenticated fan rank. Indicate the latest settled over.                                                |
 | `/matches/[id]?tab=chat`            | Approved room messages, composer, pending moderation and rejection states.                                                 |
 | `/matches/[id]?tab=ask`             | Suggested questions, input and grounded answers with innings and as-of sequence.                                           |
-| `/login`, `/signup`, `/account` | Contract-based login and signup, safe return navigation, profile, sign-out, password reset and verification flows.         |
+| `/login`, `/signup`                | Contract-based login and signup, safe return navigation, password reset and verification flows. The site header holds profile details and sign-out. |
 | `/admin/matches/[id]`               | Simulator status, lag and a manual delivery action with server authorization.                                              |
 
 Guests can watch and read public chat, predictions require a fan account, and posting chat and Ask require a session. Give tabs semantic keyboard controls, clear focus, labelled inputs and loading/empty/error states. Keep the last score with its timestamp during reconnect. Avoid announcing every ball to screen readers by default. Disable stale prediction forms until the current run and available over are confirmed. Use one match-scoped client state store shared by the panels.

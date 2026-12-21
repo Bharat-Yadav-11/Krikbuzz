@@ -32,7 +32,7 @@ export function AuthForm({ mode, returnPath }: { mode: "login" | "signup"; retur
       await signIn(mode, signup
         ? { ...credentials, name: String(fields.get("name") ?? "").trim() }
         : credentials);
-      router.replace(returnPath ?? "/account");
+      router.replace(returnPath ?? "/");
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : "Try again in a moment.");
     } finally {

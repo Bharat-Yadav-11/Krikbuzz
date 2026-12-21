@@ -2,6 +2,23 @@ import type { AuthResponse, AuthUser, LoginInput, SignupInput } from "@krikbuzz/
 
 let currentSession: AuthResponse | null = null;
 let pendingRefresh: Promise<AuthUser | null> | null = null;
+let localSessionQueue = Promise.resolve();
+const sessionListeners = new Set<() => void>();
+
+export function getSessionUser() {
+  return currentSession?.user ?? null;
+}
+
+export function subscribeToSession(listener: () => void) {
+  sessionListeners.add(listener);
+  return () => { sessionListeners.delete(listener); };
+}
+
+function setSession(session: AuthResponse | null) {
+  const previousUser = getSessionUser();
+  currentSession = session;
+  if (getSessionUser() !== previousUser) sessionListeners.forEach((listener) => listener());
+}
 
 function authRequest(path: string, init: RequestInit = {}) {
   return fetch(`/api/auth/${path}`, {
@@ -14,7 +31,9 @@ function authRequest(path: string, init: RequestInit = {}) {
 
 async function withSessionLock<T>(work: () => Promise<T>): Promise<T> {
   if (navigator.locks) return navigator.locks.request("krikbuzz-auth-session", work);
-  return work();
+  const result = localSessionQueue.then(work);
+  localSessionQueue = result.then(() => {}, () => {});
+  return result;
 }
 
 export async function signIn(mode: "login" | "signup", input: LoginInput | SignupInput) {
@@ -34,7 +53,7 @@ export async function signIn(mode: "login" | "signup", input: LoginInput | Signu
       };
       throw new Error(errors[response.status] ?? "Sign-in is temporarily unavailable. Try again shortly.");
     }
-    currentSession = await response.json() as AuthResponse;
+    setSession(await response.json() as AuthResponse);
   });
 }
 
@@ -45,19 +64,23 @@ async function refreshSession() {
     response = await authRequest("refresh", { method: "POST" });
   }
   if (response.status === 401) {
-    currentSession = null;
+    setSession(null);
     return null;
   }
   if (!response.ok) throw new Error("Your session couldn’t be restored. Try again shortly.");
-  currentSession = await response.json() as AuthResponse;
-  return currentSession.user;
+  setSession(await response.json() as AuthResponse);
+  return getSessionUser();
 }
 
 export function loadAccount() {
   pendingRefresh ??= withSessionLock(async () => {
     if (currentSession) {
       const response = await authRequest("me", { headers: { Authorization: `Bearer ${currentSession.token}` } });
-      if (response.ok) return (await response.json() as { user: AuthUser }).user;
+      if (response.ok) {
+        const { user } = await response.json() as { user: AuthUser };
+        setSession({ ...currentSession, user });
+        return user;
+      }
       if (response.status !== 401) throw new Error("Your account is temporarily unavailable.");
     }
     return refreshSession();
@@ -70,7 +93,7 @@ export async function signOut() {
     const headers = currentSession ? { Authorization: `Bearer ${currentSession.token}` } : undefined;
     const response = await authRequest("logout", { method: "POST", headers });
     if (!response.ok) throw new Error("You’re still signed in. Please try again.");
-    currentSession = null;
+    setSession(null);
   });
 }
 
