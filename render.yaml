@@ -1,0 +1,84 @@
+envVarGroups:
+  - name: krikbuzz-runtime
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: REALTIME_NAMESPACE
+        value: krikbuzz-production
+
+databases:
+  - name: krikbuzz-postgres
+    region: singapore
+    plan: 1c-2g
+    diskSizeGB: 25
+    postgresMajorVersion: "17"
+    highAvailability:
+      enabled: true
+    ipAllowList: []
+
+services:
+  - type: keyvalue
+    name: krikbuzz-valkey
+    region: singapore
+    plan: 256mb
+    ipAllowList: []
+    maxmemoryPolicy: noeviction
+
+  - type: web
+    name: krikbuzz-api
+    runtime: node
+    region: singapore
+    plan: 1c-2g
+    numInstances: 2
+    autoDeployTrigger: "off"
+    healthCheckPath: /api/ready
+    buildCommand: pnpm install --frozen-lockfile --prod=false && pnpm --filter @krikbuzz/api... build
+    preDeployCommand: pnpm --filter @krikbuzz/db migrate
+    startCommand: pnpm --filter @krikbuzz/api start
+    envVars:
+      - fromGroup: krikbuzz-runtime
+      - key: HOST
+        value: 0.0.0.0
+      - key: DATABASE_URL
+        fromDatabase: { name: krikbuzz-postgres, property: connectionString }
+      - key: REDIS_URL
+        fromService: { name: krikbuzz-valkey, type: keyvalue, property: connectionString }
+      - key: WEB_ORIGINS
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+
+  - type: worker
+    name: krikbuzz-core
+    runtime: node
+    region: singapore
+    plan: 1c-2g
+    numInstances: 2
+    autoDeployTrigger: "off"
+    buildCommand: pnpm install --frozen-lockfile --prod=false && pnpm --filter @krikbuzz/worker... build
+    startCommand: pnpm --filter @krikbuzz/worker start:core
+    envVars:
+      - fromGroup: krikbuzz-runtime
+      - key: DATABASE_URL
+        fromDatabase: { name: krikbuzz-postgres, property: connectionString }
+      - key: REDIS_URL
+        fromService: { name: krikbuzz-valkey, type: keyvalue, property: connectionString }
+
+  - type: worker
+    name: krikbuzz-ai
+    runtime: node
+    region: singapore
+    plan: 0.5c-512mb
+    autoDeployTrigger: "off"
+    buildCommand: pnpm install --frozen-lockfile --prod=false && pnpm --filter @krikbuzz/worker... build
+    startCommand: pnpm --filter @krikbuzz/worker start:ai
+    envVars:
+      - fromGroup: krikbuzz-runtime
+      - key: DATABASE_URL
+        fromDatabase: { name: krikbuzz-postgres, property: connectionString }
+      - key: REDIS_URL
+        fromService: { name: krikbuzz-valkey, type: keyvalue, property: connectionString }
+      - key: GEMINI_API_KEY
+        sync: false

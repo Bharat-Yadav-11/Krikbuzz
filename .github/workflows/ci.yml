@@ -1,0 +1,43 @@
+name: Checks
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      AUTH_TEST_DATABASE_URL: postgresql://krikbuzz:krikbuzz-test@127.0.0.1:5432/krikbuzz_auth_test
+      MATCH_TEST_DATABASE_URL: postgresql://krikbuzz:krikbuzz-test@127.0.0.1:5432/krikbuzz_match_test
+      AUTH_TEST_REDIS_URL: redis://127.0.0.1:6379/1
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: krikbuzz
+          POSTGRES_PASSWORD: krikbuzz-test
+          POSTGRES_DB: krikbuzz_auth_test
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U krikbuzz -d krikbuzz_auth_test" --health-interval 5s --health-timeout 3s --health-retries 10
+      valkey:
+        image: valkey/valkey:8-alpine
+        ports:
+          - 6379:6379
+        options: --health-cmd "valkey-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: docker exec "${{ job.services.postgres.id }}" createdb -U krikbuzz krikbuzz_match_test
+      - run: DATABASE_URL="$AUTH_TEST_DATABASE_URL" pnpm db:migrate
+      - run: DATABASE_URL="$MATCH_TEST_DATABASE_URL" pnpm --filter @krikbuzz/db migrate
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build

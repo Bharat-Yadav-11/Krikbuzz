@@ -1,0 +1,17 @@
+.git
+.agents
+.codex
+.aws
+.vercel
+**/.vercel
+.env*
+**/.env*
+**/node_modules
+**/.next
+**/dist
+**/coverage
+**/*.log
+**/*.pem
+**/*.key
+.npmrc
+**/.npmrc

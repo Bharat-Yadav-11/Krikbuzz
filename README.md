@@ -15,7 +15,16 @@ pnpm dev
 
 The match directory is at `http://localhost:3000`. The API is at `http://127.0.0.1:4000`. The liveness probe is `/api/health` and the database readiness probe is `/api/ready`. The web app defaults to the local API. Set `API_ORIGIN` in `apps/web/.env.local` to use a different backend.
 
-The initial migration seeds the simulator's public match as scheduled. The live match lifecycle begins when the simulator is implemented.
+`pnpm dev` starts the web app, Fastify API, and worker. The first run starts the `demo` simulator. It records a delivery about every 2.5 seconds and starts another T20 fixture after the result. Docker runs PostgreSQL and Valkey. `docker compose stop` pauses both without removing their volumes.
+
+Open `/matches/demo` for the live view, scorecard, predictions, leaderboard, fan chat and Ask. Connect WebSockets directly to `ws://127.0.0.1:4000/ws?matchId=demo&since=0`. The historical REST endpoint is `/api/matches/demo/balls?since=0`. Use the snapshot for normal page entry so loading the page does not replay the entire demo history.
+
+### Providers and optional features
+
+- Set `GEMINI_API_KEY` in the root `.env` to enable generated commentary, three-highlight innings summaries and model-assisted Ask. `GEMINI_MODEL` can select another structured-output Gemini model. Stored scores and deterministic commentary remain available during a provider outage.
+- Set `OPENAI_API_KEY` to enable chat moderation. The API holds submissions until the classifier accepts them. When moderation is unavailable, chat reads still work and posting returns a retryable error.
+- The scoreboard can open a saved scorecard when offline. View the Scorecard tab online to save it in a browser with service worker support. Voice Ask uses browser speech recognition when available.
+- Web Push is opt-in. Generate VAPID keys using `pnpm --filter @krikbuzz/worker exec web-push generate-vapid-keys`. Set `VAPID_PUBLIC_KEY` on the API and `VAPID_SUBJECT`, `VAPID_PUBLIC_KEY`, and `VAPID_PRIVATE_KEY` on the AI worker. Use HTTPS on the deployed site. Keep the private key out of Git and browser environment variables.
 
 ## Accounts
 
@@ -27,4 +36,10 @@ On production API deployments, set `NODE_ENV=production`, `WEB_ORIGINS` to the c
 
 To run the authentication integration suite, set `AUTH_TEST_DATABASE_URL` to a migrated test database and `AUTH_TEST_REDIS_URL` to a test Valkey instance, then run `pnpm test`. The suite creates test accounts and verifies sessions against both services.
 
+For the full suite, also create a fresh, dedicated database for `MATCH_TEST_DATABASE_URL`. Apply `pnpm db:migrate` with `DATABASE_URL` set to each test database before running the tests. The live suite drives 50 WebSocket connections across two API instances, tests ordered replay and database recovery without Pub/Sub, and runs predictions, moderation, and grounded answers using local provider stubs.
+
 Run `pnpm lint`, `pnpm typecheck`, `pnpm test` and `pnpm build` to verify changes.
+
+## Deployment
+
+The [deployment runbook](docs/deployment.md) describes Render and Vercel setup, first-run smoke checks, and recovery procedures.
