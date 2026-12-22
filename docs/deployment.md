@@ -1,12 +1,18 @@
 # Deploy Krikbuzz Live
 
+The public site uses Vercel for the Next.js app and Render for the API, WebSocket hubs, background workers, PostgreSQL, and Valkey. The deployment seeds the `demo` match through migrations. It uses its own database. Copy local data into it only as part of an explicit migration.
+
+## Before provisioning
+
+- Choose the repository and revision to release, and confirm the Render workspace and Vercel project that will own it. The [Blueprint](../render.yaml) uses paid services in Singapore.
+- Run the checks listed in [README.md](../README.md#tests-and-verification). The local 50-client test verifies the replay and latency baseline. Measure the hosted delivery times from the audience’s region during the smoke check.
+- Keep production database credentials, Gemini and VAPID keys in the hosting dashboards. Use isolated settings for staging and preview. Keep staging test accounts separate from production accounts.
+
 ## Render
 
 Use [`render.yaml`](../render.yaml) to create the two-replica API, core workers, AI worker, private PostgreSQL, and Key Value services in Singapore. The blueprint uses paid compute and a high-availability Postgres database. Confirm the workspace plan, compute budget, and available regions before provisioning. [Render Blueprint reference](https://render.com/docs/blueprint-spec)
 
-Set `WEB_ORIGINS` on the API to the exact HTTPS web origins. Set `GEMINI_API_KEY` on the API for chat moderation and Ask and on the AI worker for commentary and innings summaries. For a quota-limited project, set `GEMINI_BALL_COMMENTARY=false` on the AI worker to use commentary built from match data and preserve quota for chat, Ask and summaries. Configure trusted proxy addresses for HTTP rate limiting using your ingress settings. Use system-issued `PORT` and `HOST=0.0.0.0` on the API. Run database migrations once through the API service's pre-deploy command before starting new worker versions. The migration credentials should be restricted to the deployment process in a hardened environment.
-
-Set `GEMINI_MODEL` and `GEMINI_FALLBACK_MODELS` on the API and AI worker to override the default order. Use distinct structured-output models available to the project. Verify their quotas before deployment. Each process skips throttled models during cooldown, and the commentary job waits for model availability before retrying a provider. [Gemini rate limits](https://aistudio.google.com/docs/rate-limits)
+Deploy the API and wait for `/api/ready` to pass before validating the workers against that schema. The Blueprint runs migrations through the API pre-deploy command, and sets automatic deployments to off for the services. Run migrations once per schema release. For a hardened deployment, give the migration process its own identity with the required schema permissions.
 
 Start the API with `pnpm --filter @krikbuzz/api start`. Run the simulator, outbox relay and settlement using `pnpm --filter @krikbuzz/worker start:core`. Run commentary, summaries and optional push notifications using `pnpm --filter @krikbuzz/worker start:ai`. Independent worker instances can attempt the same tick. The stored deadline and match row lock determine which one commits it.
 
@@ -14,7 +20,29 @@ For a deployment from local commits, [`Dockerfile`](../Dockerfile) builds a `lin
 
 ## Vercel
 
-Create a Next.js project rooted at `apps/web`. Keep shared workspace files available to the build. Set `API_ORIGIN` to the public HTTPS API origin and `WS_ORIGIN` to the corresponding WSS origin. The web app proxies HTTP requests under `/api` and the browser connects directly to the API for WebSockets. Keep preview environment values pointed at isolated staging services. [Vercel monorepos](https://vercel.com/docs/monorepos), [Vercel rewrites](https://vercel.com/docs/routing/rewrites)
+Create a Next.js project rooted at `apps/web` and allow source files outside that directory so the shared workspace packages are included. [`apps/web/vercel.json`](../apps/web/vercel.json) configures the web build and Singapore region. The web app proxies HTTP requests under `/api`. The browser opens WebSockets directly against the API. [Vercel monorepos](https://vercel.com/docs/monorepos), [Vercel rewrites](https://vercel.com/docs/routing/rewrites)
+
+Once you know the public Vercel origin, add it to the Render API’s `WEB_ORIGINS` and deploy the API configuration. Set the HTTP and WebSocket origins on the Vercel project and deploy the frontend. Keep Preview values pointed at staging services.
+
+## Service configuration
+
+| Service | Set or verify |
+| --- | --- |
+| Render API and workers | The Blueprint injects private `DATABASE_URL` and `REDIS_URL`, and shares `NODE_ENV=production` and `REALTIME_NAMESPACE`. All replicas and workers in one environment need the same namespace. |
+| Render API | Use `HOST=0.0.0.0` and Render’s `PORT`. Set `WEB_ORIGINS` to the exact HTTPS frontend origins separated by commas. Set `GEMINI_API_KEY` for chat moderation and model-assisted Ask. Where an ingress proxies requests, set `TRUSTED_PROXY_ADDRESSES` to the verified proxy IP addresses or CIDRs. |
+| Render core workers | Run `start:core` for scheduled deliveries, Pub/Sub relay, and prediction settlement. |
+| Render AI worker | Run `start:ai`. `GEMINI_API_KEY` is required at startup. Set `GEMINI_BALL_COMMENTARY=false` on a quota-limited project to leave more Gemini quota for chat, Ask, and summaries. |
+| Vercel web app | Set `API_ORIGIN=https://<render-api-host>` and `WS_ORIGIN=wss://<render-api-host>`. The Gemini key, database credentials, and VAPID private key belong on Render. |
+
+Set `GEMINI_MODEL` and `GEMINI_FALLBACK_MODELS` on the API and AI worker to override the order documented in the [README](../README.md#ai-usage-log). Verify that all configured models are available to your Gemini project. Each process skips throttled models while they cool down. The worker stores match-data commentary during outages and defers AI retries until a model is eligible. [Gemini rate limits](https://aistudio.google.com/docs/rate-limits)
+
+### Wicket push notifications
+
+Generate a VAPID key pair as described in the [README](../README.md#feature-status). Set the same `VAPID_PUBLIC_KEY` on the Render API and AI worker. Set `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` on the AI worker. Use a monitored contact address in `mailto:you@example.com` form for the subject. Verify delivery on the HTTPS site with a signed-in account, a supported browser, and notification permission. Keep the key pair stable for existing subscriptions.
+
+### Evaluator accounts
+
+Create separate accounts for a fan and an evaluator admin on the target environment. To promote the admin, run `node apps/api/dist/set-role.js admin evaluator-admin@example.test` from the repository root in a trusted API environment with its `DATABASE_URL` configured. Substitute the actual test account’s email and sign in again after promotion. Share privileged login details privately with the evaluator.
 
 ## Smoke check
 
@@ -24,8 +52,17 @@ Create a Next.js project rooted at `apps/web`. Keep shared workspace files avail
 4. Run the local integration checks against a fresh staging fixture before launch. Monitor receive latency from the intended audience's region. Verify actual AI quotas, moderation deadlines, and webhook or notification credentials for enabled features.
 5. Publish the Vercel site and API endpoint URLs. Evaluators can open `wss://<API_HOST>/ws?matchId=demo&since=<seq>` on the public API host.
 
+### Simulator and bonus walkthrough
+
+- Watch the live page through the end of a game. Confirm the result appears briefly, followed by **Innings 1** of the next game. Check that the score and leaderboard switch to the new game and the delivery sequence continues.
+- With the evaluator admin account, open the profile menu and select **Simulate the demo match**. Click **Add delivery** while another browser watches the match page. Confirm the extra ball appears in the live feed and that a fan account receives `403` from the admin endpoint.
+- Visit **Scorecard** after an innings ends and verify three highlights. Open it while online, then disconnect and reopen the saved scorecard. Check that the live view resumes after reconnect.
+- In a supported browser, try **Use voice** in Ask and confirm the input fills before submission. Enable **Wicket alerts** with production VAPID configured, then wait for a wicket and verify that the browser shows a notification.
+
 ## Recovery
 
 - For Redis degradation, inspect the notification outbox and room reconciliation logs. Score and ball replay are available from PostgreSQL. Chat submissions may pause until Valkey and moderation recover.
 - If the demo stops advancing, check the core worker, row locks, and the stored schedule. Restarting the worker resumes the saved fixture instead of resetting its cursor.
+- If a result disappears quickly, check the next innings and delivery sequence. The first ball after a result starts a fresh game at the same `/matches/demo` URL. The sequence continues across games. The predictions and leaderboard default to the active game. [Simulator lifecycle](architecture.md#always-live-simulator)
+- If Gemini returns `429`, check available per-model quota. Core scoring and replay continue. When every model is unavailable, existing chat stays readable and new messages can be retried after moderation recovers. Use the configured match-data commentary mode to preserve quota during extended demo runs.
 - Use the API readiness endpoint, Render metrics, and service logs to check database health. Exercise a point-in-time restore in staging before launch. Compare the recovered match head with the last published head before resuming writes. Reconcile published deliveries before reusing a cursor, or invalidate the affected timeline if reconstruction is impossible.

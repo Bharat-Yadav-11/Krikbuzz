@@ -1,6 +1,6 @@
 # Krikbuzz Live architecture
 
-Proposed production design, researched December 21, 2026. [goal.md](../goal.md) defines the public interface and evaluation contract. The public match centre labels simulator data as synthetic.
+Krikbuzz’s architecture and production targets are based on the December 21, 2026 research. [goal.md](../goal.md) defines the public API and evaluation requirements. [README.md](../README.md) records the current feature and verification status, and the [deployment runbook](deployment.md) covers hosting and rollout.
 
 ## Stack and rationale
 
@@ -15,24 +15,41 @@ Proposed production design, researched December 21, 2026. [goal.md](../goal.md) 
 | Jobs                  | PostgreSQL outbox and leased job tables, independent workers                                             | Commit the delivery and its background work together. Indexed due-work queries and deterministic keys support retry without a separate queue at launch. [PostgreSQL queue locking](https://www.postgresql.org/docs/current/sql-select.html)                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | Hosting               | Vercel for Next.js. Render for HTTP, WebSockets, workers and data                                        | Vercel supports WebSockets with a function duration limit. Render supports continuous workers and has no fixed socket duration. Co-locate the backend and data in Singapore, set dynamic Vercel rendering to `sin1`, and measure from India. [Vercel WebSockets](https://vercel.com/docs/functions/websockets), [Vercel regions](https://vercel.com/docs/regions), [Render WebSockets](https://render.com/docs/websocket), [Render workers](https://render.com/docs/background-workers), [Render regions](https://render.com/docs/regions)                                                                                                                                                        |
 
+## System diagram
+
 ```mermaid
 flowchart LR
-    Browser -->|HTTPS| Web[Next.js on Vercel]
-    Web -->|REST| API[Fastify and ws on Render]
-    Browser -->|Direct WSS| API
-    API <--> PG[(PostgreSQL)]
-    API <--> KV[(Redis-compatible Key Value)]
-    Core[Simulator, relay and settlement] <--> PG
-    Core --> KV
-    Worker[AI worker] <--> PG
-    Worker --> Gemini
-    API -->|Ask| Gemini
-    API -->|Chat| Moderation
+    Browser["Fan or admin browser"] -->|HTTPS| Web["Next.js on Vercel"]
+    Web -->|HTTP API proxy and server reads| API
+    Browser <-->|Direct WSS| API
+    subgraph Backend["Render in Singapore"]
+        API["Fastify and ws<br/>Two API replicas"] <-->|Accounts, snapshots, history and writes| PG[("PostgreSQL 17")]
+        Core["Core workers<br/>Simulator, relay and settlement"] <-->|Deliveries, outbox and jobs| PG
+        AI["AI worker<br/>Commentary, summaries and wicket alerts"] <-->|Jobs and enrichments| PG
+        Core -->|Publish committed events| KV[("Valkey")]
+        KV -->|Pub/sub to both hubs| API
+        API -->|Rate-limit counters| KV
+    end
+    API -->|Moderation and Ask intent| Gemini["Gemini API"]
+    AI -->|Commentary and innings highlights| Gemini
+    AI -->|Wicket notification| Push["Browser push service"]
+    Push --> Browser
 ```
 
-Start with two always-on HTTP/hub replicas, a core worker with a standby and a separately scalable AI worker. The core worker runs the simulator, outbox and scoring loops with independent error handling and connection budgets. Use one modular backend. Split HTTP from sockets operationally when load warrants it.
+The Blueprint configures two always-on HTTP and hub replicas, two core worker instances, and one AI worker. Both core workers can try a scheduled tick. PostgreSQL’s due time and row lock decide which worker commits the delivery. The core worker also relays the outbox and settles predictions. The AI worker handles commentary, summaries, and wicket notifications independently of the scoring transaction.
 
 `app.<domain>` hosts Next.js and rewrites HTTP `/api/*` to a fixed Render origin. `api.<domain>` exposes REST plus `/ws` on one origin for the evaluator. Browser WebSockets go directly to Render. Cache the public shell and static assets on Vercel. Fetch live snapshots dynamically with `no-store` and a bounded timeout. Preview web deployments target staging. [Vercel rewrites](https://vercel.com/docs/routing/rewrites)
+
+## Trade-offs
+
+| Decision | Benefit | Trade-off |
+| --- | --- | --- |
+| Vercel web app and always-on Render backend | Next.js serves the UI while the API owns long-lived sockets and workers keep the demo moving independently of website traffic. | Two hosting surfaces to configure, monitor, and release. Each web origin must be allowed by the API. |
+| PostgreSQL for state, replay, and the outbox | A delivery, updated match state, and background work commit together. Reconnects can read the committed sequence even during a Valkey outage. | The match row serializes writes for each game. The outbox relay can repeat a notification, so hubs deduplicate by sequence. |
+| Valkey for Pub/Sub and rate limits | Both hubs get fast notifications and share request limits. | Pub/Sub notifications are transient. Active hubs reconcile missing events from PostgreSQL. |
+| Email and password with opaque sessions | Direct API callers get the required Bearer tokens, and role changes and sign-out can revoke database-backed sessions. | The project owns password handling, session rotation, and abuse protections. Email OTP and password reset are future account flows. |
+| One continuous synthetic match | The demo is reproducible without a live cricket feed and preserves one public URL and replay sequence. | The homepage currently has one match card, and each result is shown briefly before the next game. A real feed integration would need event mapping, stable provider IDs, correction handling, and backfill. |
+| Gemini for several AI features | One provider key and constrained outputs keep the integration small and keep verified numbers in app code. | Features compete for model quota. Cooldowns and model fallback reduce interruption, and match-data responses keep scoring and common answers available when the models are exhausted. Chat approval remains a prerequisite for publishing. |
 
 ## Web pages and UX
 
@@ -40,13 +57,13 @@ Start with two always-on HTTP/hub replicas, a core worker with a standby and a s
 | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | `/`                                 | Match directory with live, upcoming and completed status. Link to the clearly labelled `demo` match.                     |
 | `/matches/[id]`                     | Match centre with runs, wickets, overs, run rate, chase target, connection status and recent delivery feed.                |
-| `/matches/[id]?tab=scorecard`       | Batting and bowling cards, extras and innings totals. Optional `run` query parameter selects an archived simulation run. |
+| `/matches/[id]?tab=scorecard` | Batting and bowling figures, extras, and three highlights after an innings. The scorecard API accepts an optional historical `run` query. |
 | `/matches/[id]?tab=predictions`     | Eligible over and buckets, submission and lock states, and settlement result.                                              |
-| `/matches/[id]?tab=leaderboard`     | Run standings and authenticated fan rank. Indicate the latest settled over.                                                |
+| `/matches/[id]?tab=leaderboard` | Prediction standings for the active simulated game. The leaderboard API can read an earlier run. |
 | `/matches/[id]?tab=chat`            | Approved room messages, composer, pending moderation and rejection states.                                                 |
 | `/matches/[id]?tab=ask`             | Suggested questions, input and grounded answers with innings and as-of sequence.                                           |
-| `/login`, `/signup`                | Contract-based login and signup, safe return navigation, password reset and verification flows. The site header holds profile details and sign-out. |
-| `/admin/matches/[id]`               | Simulator status, lag and a manual delivery action with server authorization.                                              |
+| `/login`, `/signup` | Sign-in and signup, shared password validation, and safe return navigation. The header profile menu holds sign-out. |
+| `/admin/matches/[id]` | Add one immediate delivery with server-side admin authorization. |
 
 Guests can watch and read public chat, predictions require a fan account, and posting chat and Ask require a session. Give tabs semantic keyboard controls, clear focus, labelled inputs and loading/empty/error states. Keep the last score with its timestamp during reconnect. Avoid announcing every ball to screen readers by default. Disable stale prediction forms until the current run and available over are confirmed. Use one match-scoped client state store shared by the panels.
 
@@ -56,20 +73,22 @@ Guests can watch and read public chat, predictions require a fan account, and po
 apps/web/            Next.js rendering, React state and fan interactions
 apps/api/            Fastify routes, identity checks and WebSocket rooms
 apps/worker/         Simulator, notification relay, settlement and AI commands
-packages/contracts/  HTTP schemas, response types and event payloads
+packages/contracts/  HTTP schemas, response types, password rules and event payloads
 packages/cricket/    Pure cricket rules, score reducer and prediction scoring
 packages/db/         Drizzle schema, SQL migrations and durable data access
-tests/               Contract, integration, browser and k6 workloads
+packages/ai/         Gemini requests, moderation and grounded match outputs
+apps/api/test/       HTTP contract, auth and live integration tests
+packages/*/test/     Cricket scoring and Gemini fallback tests
 ```
 
-Use a pnpm workspace and lockfile. Use Docker Compose locally for PostgreSQL and Valkey. Shared contracts carry types to the browser without server dependencies. Generate OpenAPI from the app-owned HTTP schemas. Use Zod for non-HTTP boundaries such as model output. Keep React rendering, HTTP validation, domain rules and transactions in their respective modules. Use provider doubles for deterministic tests and check real integrations in staging.
+The pnpm workspace and lockfile bind the apps and packages together. Docker Compose starts PostgreSQL and Valkey locally. Shared contracts carry types and portable validation to the browser. Fastify validates HTTP payloads with JSON Schema. The AI package requests structured JSON and checks the returned values against each feature’s expected shape. Tests use provider doubles. Real-provider checks belong in the deployment smoke test.
 
 ## Required API contract
 
 | Endpoint                                   | Access       | Behaviour                                                                                                                                     |
 | ------------------------------------------ | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /api/health`                        | Public       | HTTP 200 with exactly `{"status":"ok"}`. A separate readiness check governs traffic.                                                        |
-| `POST /api/auth/signup`                  | Public       | Accept `{email,password,name}` and return `{token,user}`. Signup role is always `fan`.                                                  |
+| `POST /api/auth/signup` | Public | Accept `{email,password,name}` and return `{token,user}` for a valid signup. The new user is a fan. |
 | `POST /api/auth/login`                   | Public       | Accept `{email,password}` and return `{token,user}`.                                                                                      |
 | `GET /api/matches`                       | Public       | Return matches, including ID `demo`.                                                                                                        |
 | `GET /api/matches/:id/balls?since=<seq>` | Public       | Return `{"balls":[...]}` in ascending order for every ball above `since` through the head observed at request start. Default `since=0`. |
@@ -80,13 +99,15 @@ Use a pnpm workspace and lockfile. Use Docker Compose locally for PostgreSQL and
 | `POST /api/matches/:id/ask`              | Bearer       | Accept `{question}` and return `{answer}`. Optionally add innings and as-of metadata.                                                     |
 | `POST /api/matches/:id/simulate`         | Admin Bearer | Request one immediate delivery through the simulator's normal write path. Support an optional idempotency key.                                |
 
-Add HTTP snapshot, paged UI history, refresh/logout, account and chat history endpoints. Use `/ws/room?matchId=<id>` for chat, commentary and standings signals so `/ws` stays ball-only. For room reconnects, subscribe and buffer before refetching. Merge chat by chat sequence, commentary by ball sequence and standings by version. Reconcile visible room panels periodically and on ball boundaries to recover dropped auxiliary events.
+The API also serves the snapshot, scorecard, current-run prediction history, chat history, commentary, and push subscription endpoints. Session routes include refresh, sign-out, and `/api/auth/me`. Use `/ws/room?matchId=<id>` for chat, commentary, summary, and leaderboard notifications. The main `/ws` stream carries balls. The client merges chat by chat sequence and commentary by delivery sequence, then refreshes visible panels to recover missed room events.
 
 Validate cursors as safe nonnegative integers. Use `400` for malformed input, `401` for invalid sessions, `403` for insufficient role, `404` for missing matches, `409` for conflicting predictions/stale runs and `503` for temporary dependency problems. Include stable error codes and request IDs. Stream large REST replay responses in the same JSON shape via keyset batches with backpressure. Bound concurrent cold replays and let interrupted clients retry. Keep a separate paged endpoint for opening the UI without downloading the complete history.
 
 ## Identity, backend validation and permissions
 
 Normalize email and enforce uniqueness in PostgreSQL. Use a maintained Argon2id library, start with OWASP's baseline parameters, and tune with load tests. Bound input size and hash concurrency. Use generic login errors, rate limits on account and trusted ingress identity, and `Cache-Control: no-store` for session responses. [OWASP authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html), [OWASP password storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
+
+The signup checklist and Fastify route share [the password policy](../packages/contracts/src/index.ts). The API requires at least ten characters with an uppercase letter, lowercase letter, number, and special character before hashing or creating a user. Login continues to verify the existing Argon2id hash for every account. New users start as fans. Operators grant admin roles through the role command, which revokes existing sessions.
 
 Start with 15-minute opaque access tokens and a rotating refresh session with a 30-day absolute expiry. Store token digests, expiry and revocation data. Keep browser access tokens in memory and use a host-only `HttpOnly; Secure; SameSite=Lax` refresh cookie scoped to auth on the web origin. Validate origin on session creation and cookie-authenticated mutations. Coordinate concurrent refresh across tabs and handle ordinary rotation races. Revoke the session family on logout and password reset. The direct API always accepts the returned Bearer token. [OWASP session management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
 
@@ -96,25 +117,28 @@ Read current roles on protected writes. Provision admin through a private operat
 
 | Tables                                         | Keys and responsibilities                                                                                                                                                                            |
 | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `users`, `sessions`                        | Unique normalized email, role constraint, unique token digests, expiry and revocation.                                                                                                               |
-| `matches`, `match_runs`                    | Stable public ID, current run, allocated delivery head, deadline and simulator position. A run is one synthetic fixture.                                                                             |
-| `match_runs.state` and indexed deliveries  | The current fixture projection stores innings totals, legal balls, batter positions and result. Build scorecards from the bounded delivery history for one T20 fixture. |
-| `overs`                                      | Unique `(run_id, innings, over)`. Track eligibility, locked/completed/void status, start and end sequences and over runs.                                                                          |
-| `deliveries`                                 | Primary key `(match_id, seq)`. Store run, innings, over, players, bat runs, typed extras, legality, actual boundary/dismissal information and score after the ball. Index run and innings history. |
-| `predictions`                             | Unique `(match_id, run, innings, over, user_id)` predictions. Store bucket and settled points. Standings aggregate those awards for the selected run. |
-| `chat_messages`                              | Approved text, user, policy/verdict metadata and unique `(match_id, chat_seq)`. Allocate chat sequence under a separate per-match counter so chat does not acquire the ball lock.                  |
-| `delivery_commentary`, `innings_summaries` | Unique delivery or innings key, provenance, generated text and model/prompt version.                                                                                                                 |
-| `outbox`, `jobs`, `admin_audit`          | Durable notifications, leased work and privileged action history. Unique event/job keys and indexes on due work.                                                                                     |
+| `users`, `sessions`, `access_tokens`, `role_changes` | Unique normalized email and role, Argon2id hash, session and access-token digests, expiry and revocation, and a record of role changes. |
+| `matches`, `match_runs` | Public match ID, current game number, delivery head and due time. Each `(match_id, run)` has a saved fixture state with innings totals, batter positions, and the result. |
+| `overs` | Key `(match_id, run, innings, number)`. Stores actual over runs, open/locked/complete/void status, and the settlement flag. |
+| `deliveries` | Key `(match_id, seq)`. Indexed by game and innings for history. Each event stores players, bat runs, extras, legality, boundary or wicket, and the score immediately after the ball. |
+| `predictions` | Unique `(match_id, run, innings, over, user_id)`. Stores the fan’s bucket and settled points. Standings aggregate completed awards for the selected game. |
+| `chat_rooms`, `chat_messages` | Room head and approved posts with per-room sequence, author, message, moderation model, and timestamp. Chat uses its own room lock. |
+| `delivery_commentary`, `innings_summaries` | Commentary by `(match_id, seq)` stores its text, generated flag, and model when available. Three published highlights are stored by `(match_id, run, innings)`. |
+| `outbox`, `jobs`, `simulation_audit` | Durable events, leased background work, and audit records of manual deliveries. |
+| `push_subscriptions`, `push_receipts` | Opt-in device endpoints and processed wicket deliveries per subscription. |
 
-Use a seeded two-innings T20 fixture with fixed synthetic rosters. Persist each delivery, including wides and no-balls, and count legal balls as integers. At 14 legal balls the display is `2.2` overs and run rate is `6 × runs ÷ 14`. Show run rate as unavailable before the first legal delivery. Distinguish extras from batter runs and actual boundaries from four runs taken by running. Apply valid dismissal logic to legal and illegal balls, support chase completion and all-out, and keep a documented tie result policy for the simulation. [MCC Laws of Cricket, Laws 17, 21 and 22](https://www.lords.org/getmedia/a4ef9f77-2a25-4f5b-a286-4601f08e6334/Laws-of-Cricket-2017-Code-4th-Edition-%282026%29_5.pdf)
+The [Drizzle schema](../packages/db/src/schema.ts) defines these tables. Locally, the Compose volume preserves PostgreSQL across container stops. Render PostgreSQL owns hosted records. Approved chat and predictions have no automatic expiry in the current app. Chat reads return at most 100 messages per page. Predictions and scorecards remain associated with their original game.
+
+The [simulator](../packages/cricket/src/fixture.ts) generates repeatable deliveries from the public match’s next sequence and current game number. The [score reducer](../packages/cricket/src/score.ts) adds bat runs and extras, increases wickets when applicable, and increments the legal-ball count for balls other than wides and no-balls. At 14 legal balls the display is `2.2` overs and run rate is `6 × runs ÷ 14`. Run rate is unavailable before the first legal delivery. [MCC Laws of Cricket, Laws 17, 21 and 22](https://www.lords.org/getmedia/a4ef9f77-2a25-4f5b-a286-4601f08e6334/Laws-of-Cricket-2017-Code-4th-Edition-%282026%29_5.pdf)
 
 One append transaction takes a row lock on the match, validates the expected simulator step, changes affected over rows in stable order, allocates `seq = head + 1`, inserts the delivery, updates the projections and inserts outbox and job rows. A rollback leaves the previous head intact. Network calls and settlement of large prediction sets run outside this transaction. PostgreSQL row locking orders concurrent writers against the same match state. [PostgreSQL row locks](https://www.postgresql.org/docs/current/explicit-locking.html)
 
 ### Always-live simulator
 
-- Seed `demo` and target a 2.5-second interval in health to leave margin for the 3-second requirement. Persist the deadline and generator state so a restart continues from the previous delivery. Active and standby workers may attempt the same due tick, and only the worker that sees the expected run and step inside the lock advances it.
-- At fixture end, persist the result and switch to a new internal run by the next due tick. Keep the public ID and increasing sequence, preserve historic scorecards, and reset predictions and standings by changing run ID.
-- Admin append and scheduled ticks serialize through the same write path. A manual delivery leaves the regular schedule intact. Audit the action and replay the result on duplicate keys. Alert on simulator lag. On process recovery resume promptly with a bounded catch-up write rate.
+- The seed creates one public match, `demo`. While healthy, the core worker records a delivery about every 2.5 seconds. A restart resumes the persisted match state and due time.
+- A run is a complete T20 game. Run 1 begins with Coastal Kings batting against Deccan Strikers. The first innings ends at 20 overs or 10 wickets. In the second innings, the chase ends at the target, 20 overs, or 10 wickets. Equal scores at the end are a tie. Coastal bat first on odd runs and Deccan on even runs.
+- The result is stored on the last ball and briefly appears below the live score. On the next delivery the simulator increments the run number, starts Innings 1 with fresh totals, and keeps the same URL and increasing sequence. Predictions and standings are scoped by run, and previous games remain available in stored history.
+- The admin **Add delivery** action inserts one ball immediately and preserves the next scheduled time. Fastify checks the admin token, and the [database transaction](../packages/db/src/matches.ts) checks the current role again and records the action. Manual and scheduled writes use the same row lock and scorer. An idempotency key lets an admin retry without adding a duplicate ball.
 
 ### Prediction locking and settlement
 
@@ -138,13 +162,13 @@ If the client saw `100` and the head is now `102`, the hub sends `101` and `102`
 ### Fan chat
 
 - Enforce five attempts per rolling ten seconds per user across rooms via an atomic Redis script using server time and unique attempt IDs. Apply text and byte bounds first. Return `429` with retry delay for excess requests.
-- Classify submitted text with Gemini using a dedicated policy prompt and a boolean JSON verdict. Apply a 3-second provider deadline with separate concurrency and a circuit breaker. Return `422` for rejected or safety-blocked text. Return `503` when the classifier, rate limiter or verdict is unavailable. Persist only approved public messages, with an outbox event in the same commit. The UI shows a temporary pending message only to its sender. Support idempotent submission retries. Verify English, Hindi and Hinglish fixtures and moderator report/removal workflows. [Gemini content response](https://ai.google.dev/api/generate-content#v1beta.GenerateContentResponse)
+- Classify submitted text with Gemini using a dedicated policy prompt and a boolean JSON verdict. Apply a 3-second deadline across model attempts, a concurrency cap, and a circuit breaker. Return `422` for rejected or safety-blocked text and `503` when the classifier, rate limiter, or verdict is unavailable. Save approved messages and their outbox events in the same transaction. The composer shows the sender that moderation is in progress. The stored idempotency key prevents duplicate messages from a repeated request. Verify moderation quality in English, Hindi, and Hinglish during public release testing. [Gemini content response](https://ai.google.dev/api/generate-content)
 
 ### Commentary and innings summaries
 
-- Create a commentary job in every ball commit, including extras. The worker claims the job in a short transaction and performs inference outside database locks. Give Gemini only the corresponding delivery facts. Have the model compose a structured one-line description using allowed phrasing and fact references. Validate every reference and render names and numbers from stored values. Persist one published enrichment per ball and publish via the auxiliary room.
-- Display a deterministic delivery line while AI is pending. Use bounded retries and a replayable dead-letter state, with a labelled deterministic fallback during extended outages. Backfill AI commentary when the provider recovers. Track fallback and lag separately from live delivery.
-- For the optional innings summary, derive candidate facts from stored innings data and let the model select and describe three supported highlights. Persist the summary and fact references under the innings key.
+- Every ball commit queues a commentary job, including extras. The worker claims it briefly, calls Gemini outside the database transaction, and checks the returned format choice. The worker renders the line from the stored delivery and publishes it through the auxiliary room. A commentary row records the model used when Gemini contributed.
+- The browser renders a line from the ball data while commentary is pending. The worker saves a match-data line when Gemini is unavailable and can replace it with an AI line if a bounded retry succeeds. Model cooldowns defer retries. `GEMINI_BALL_COMMENTARY=false` saves match-data lines directly.
+- An innings-ending delivery queues a summary job. The worker computes verified candidate highlights, accepts three distinct indices from Gemini, and falls back to three calculated highlights during provider outages. PostgreSQL stores the published text under the match, run, and innings, and the scorecard displays it.
 
 ### Ask the Match
 

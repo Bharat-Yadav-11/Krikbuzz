@@ -1,48 +1,219 @@
 # Krikbuzz Live
 
-A live cricket match centre built with Next.js, Fastify and PostgreSQL. See the [project brief](goal.md) and [architecture](docs/architecture.md).
+Krikbuzz Live is a real-time match centre for a continuous simulated T20 game between **Coastal Kings** and **Deccan Strikers**. Follow every ball, check the scorecard, predict the next over, and talk to other fans while the match is in progress.
 
-## Local development
+The app uses Next.js and React for the match centre, Fastify for HTTP and WebSockets, PostgreSQL for durable data, Valkey for live notifications and rate limits, and Gemini for moderation and AI features. See the [project brief](goal.md), [architecture](docs/architecture.md), and [deployment runbook](docs/deployment.md).
 
-Use Node.js 24.24.0, pnpm 10.34.10 and Docker Compose. Copy the root `.env.example` to `.env`, then run:
+[Local setup](#run-locally) · [Demo walkthrough](#how-the-simulated-match-works) · [Feature status](#feature-status) · [AI usage](#ai-usage-log) · [API contract](#api-contract) · [Tests](#tests-and-verification)
 
-```sh
-pnpm install --frozen-lockfile
+## Run locally
+
+Use **Node.js 24.24.0**, **pnpm 10.34.10**, and Docker with Compose. Start Docker Desktop on Windows. Run the following from the repository root in PowerShell.
+
+```powershell
+if (-not (Test-Path -LiteralPath '.env')) {
+  Copy-Item -LiteralPath '.env.example' -Destination '.env'
+}
+
+pnpm.cmd install --frozen-lockfile
 docker compose up -d --wait
-pnpm db:migrate
-pnpm dev
+pnpm.cmd db:migrate
+pnpm.cmd dev
 ```
 
-The match directory is at `http://localhost:3000`. The API is at `http://127.0.0.1:4000`. The liveness probe is `/api/health` and the database readiness probe is `/api/ready`. The web app defaults to the local API. Set `API_ORIGIN` in `apps/web/.env.local` to use a different backend.
+Use `pnpm` in Bash or another shell. `pnpm dev` runs the web app, API, and worker. Docker runs PostgreSQL and Valkey. The default configuration is enough for local accounts, the simulator, scoring, predictions, and reading chat.
 
-`pnpm dev` starts the web app, Fastify API, and worker. The first run starts the `demo` simulator. It records a delivery about every 2.5 seconds and starts another T20 fixture after the result. Docker runs PostgreSQL and Valkey. `docker compose stop` pauses both without removing their volumes.
+| Entry point | Local address |
+| --- | --- |
+| Match directory | [http://localhost:3000](http://localhost:3000) |
+| Live demo | [http://localhost:3000/matches/demo](http://localhost:3000/matches/demo) |
+| API liveness | [http://127.0.0.1:4000/api/health](http://127.0.0.1:4000/api/health) |
+| API database readiness | [http://127.0.0.1:4000/api/ready](http://127.0.0.1:4000/api/ready) |
+| Direct WebSocket | `ws://127.0.0.1:4000/ws?matchId=demo&since=0` |
+| PostgreSQL and Valkey | `127.0.0.1:55432` and `127.0.0.1:56379` |
 
-Open `/matches/demo` for the live view, scorecard, predictions, leaderboard, fan chat and Ask. Connect WebSockets directly to `ws://127.0.0.1:4000/ws?matchId=demo&since=0`. The historical REST endpoint is `/api/matches/demo/balls?since=0`. Use the snapshot for normal page entry so loading the page does not replay the entire demo history.
+Keep Docker running during development. To stop, press `Ctrl+C` in the dev terminal, then run `docker compose stop` from the root. PostgreSQL saves its files in the `krikbuzz_postgres` Docker volume. Starting Compose again brings back the same accounts and match history.
 
-### Providers and optional features
+### Environment files
 
-- Set `GEMINI_API_KEY` in the root `.env` to enable chat moderation, generated commentary, innings summaries and model-assisted Ask. Gemini 3.5 Flash-Lite is the default. When a model returns a rate limit or temporary provider error, the app cools it down and tries Gemini 3.6 Flash, then Gemini 3.1 Flash-Lite. Override the primary with `GEMINI_MODEL` and the comma-separated fallback list with `GEMINI_FALLBACK_MODELS`, or set the list to an empty string to use only the primary. Check the available quotas for your project in [Google AI Studio](https://aistudio.google.com/rate-limit).
-- If every model is unavailable, scores, ball commentary, innings summaries and common Ask questions still use match data. The API publishes chat only after approval, so chat reads still work and posting returns a retryable error.
-- On the free tier, set `GEMINI_BALL_COMMENTARY=false` in the root `.env` to use commentary built from match data and leave Gemini quota for chat, innings summaries and Ask. Restart `pnpm dev` after changing local settings.
-- The scoreboard can open a saved scorecard when offline. View the Scorecard tab online to save it in a browser with service worker support. Voice Ask uses browser speech recognition when available.
-- Web Push is opt-in. Generate VAPID keys using `pnpm --filter @krikbuzz/worker exec web-push generate-vapid-keys`. Set `VAPID_PUBLIC_KEY` on the API and `VAPID_SUBJECT`, `VAPID_PUBLIC_KEY`, and `VAPID_PRIVATE_KEY` on the AI worker. Use HTTPS on the deployed site. Keep the private key out of Git and browser environment variables.
+[Root `.env.example`](.env.example) is the template for the real root `.env`. Docker Compose, the API, the worker, and the migration script use it. [`apps/web/.env.example`](apps/web/.env.example) shows optional Next.js connection overrides. Create `apps/web/.env.local` only if the local frontend should use a different backend. The default API and WebSocket addresses already point to port 4000. These real environment files are ignored by Git.
 
-## Accounts
+| Setting | Where it goes | What it controls |
+| --- | --- | --- |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Root `.env` | Docker’s local PostgreSQL setup. |
+| `DATABASE_URL`, `REDIS_URL` | Root `.env` | PostgreSQL and Valkey connections. Keep the local database URL aligned with the Docker settings. |
+| `HOST`, `PORT`, `WEB_ORIGINS`, `REALTIME_NAMESPACE` | Root `.env` | API bind address, allowed browser origins, and Pub/Sub namespace. The template works for the default local ports. |
+| `GEMINI_API_KEY` | Root `.env` | Enables live Gemini requests for moderation, commentary, innings summaries, and model-assisted Ask. |
+| `GEMINI_MODEL`, `GEMINI_FALLBACK_MODELS` | Root `.env`, optional | Override the primary and ordered fallback models. Use a comma-separated list. An empty fallback list uses only the primary. |
+| `GEMINI_BALL_COMMENTARY=false` | Root `.env`, optional | Uses match-data commentary on every ball and reserves Gemini quota for chat, summaries, and Ask. |
+| `VAPID_SUBJECT`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | Root `.env`, optional | Enable wicket push notifications. The subject is a contact address in `mailto:you@example.com` form. |
+| `API_ORIGIN`, `WS_ORIGIN` | `apps/web/.env.local`, optional | HTTP backend and direct WebSocket addresses for Next.js. |
 
-Select **Login** to sign in, or follow the link from `/login` to `/signup` to create an account. Once signed in, open your profile menu in the header to sign out. The HTTP credential endpoints return a Bearer token. Direct API callers can send it as `Authorization: Bearer <token>` to `/api/auth/me`. Browser requests from an allowed web origin also get a refresh cookie. The API uses PostgreSQL for session revocation and Valkey for distributed login limits.
+Restart `pnpm dev` after changing local environment values. Set production values in the Render and Vercel dashboards using the [deployment guide](docs/deployment.md#service-configuration).
 
-New signup passwords need at least 10 characters, including an uppercase letter, a lowercase letter, a number, and a special character. Focus the signup password field to see the checklist update as you type. The API checks all five rules before storing the Argon2id password hash. Existing accounts keep their passwords.
+### Local test logins
 
-New accounts have the `fan` role. A database operator can change an existing account's role with `pnpm auth:role admin user@example.com` or `pnpm auth:role fan user@example.com`. The change revokes existing sessions, and the user signs in again to get a session for the new role.
+Create these example accounts from [Sign up](http://localhost:3000/signup) on your local instance. The database starts with a demo match and no user accounts. These are disposable examples for your machine.
 
-On production API deployments, set `NODE_ENV=production`, `WEB_ORIGINS` to the comma-separated HTTPS web origins, and `REDIS_URL` to the private Valkey connection. Where a proxy terminates requests, configure `TRUSTED_PROXY_ADDRESSES` with the actual trusted ingress IP addresses or CIDRs so IP limits use the verified client address.
+| Role | Example email | Example password |
+| --- | --- | --- |
+| Fan | `fan@example.test` | `LocalFan!2026` |
+| Admin | `admin@example.test` | `LocalAdmin!2026` |
 
-To run the authentication integration suite, set `AUTH_TEST_DATABASE_URL` to a migrated test database and `AUTH_TEST_REDIS_URL` to a test Valkey instance, then run `pnpm test`. The suite creates test accounts and verifies sessions against both services.
+Signup creates a fan account. Promote the second account from the repository root, then sign in again. The role change revokes its existing sessions.
 
-For the full suite, also create a fresh, dedicated database for `MATCH_TEST_DATABASE_URL`. Apply `pnpm db:migrate` with `DATABASE_URL` set to each test database before running the tests. The live suite drives 50 WebSocket connections across two API instances, tests ordered replay and database recovery without Pub/Sub, and runs predictions, moderation, and grounded answers using local provider stubs.
+```powershell
+pnpm.cmd auth:role admin admin@example.test
+```
 
-Run `pnpm lint`, `pnpm typecheck`, `pnpm test` and `pnpm build` to verify changes.
+New signups require at least ten characters, including an uppercase letter, a lowercase letter, a number, and a special character. The browser checklist appears when the password field gains focus. The API applies the same rules and saves an Argon2id password hash in PostgreSQL. Existing accounts keep their passwords. For new signups, use a compliant password in place of `password123` from the original [signup example](goal.md#42-authentication).
+
+## How the simulated match works
+
+### What the admin button does
+
+Sign in as admin, open the profile menu, and choose **Simulate the demo match**. On [the admin page](http://localhost:3000/admin/matches/demo), **Add delivery** plays one additional ball immediately. Use it to demonstrate a live update or advance play on demand. The automatic worker continues on its regular schedule.
+
+The API checks the caller’s current admin role and records the manual action. Admin deliveries and scheduled deliveries go through the same scoring and storage transaction, so each gets its own increasing sequence number. Fans can watch, predict, chat, and use Ask with a regular account. [Admin route](apps/api/src/live/routes.ts) · [Delivery transaction](packages/db/src/matches.ts)
+
+### Where the scores come from
+
+A live cricket product usually subscribes to a provider’s score or ball-event feed. For the demo, the [cricket simulator](packages/cricket/src/fixture.ts) supplies the ball events locally. It has two fixed synthetic teams and uses the current game number and delivery sequence to produce repeatable outcomes such as a dot ball, a four, a wicket, a wide, or a no-ball. Gemini receives facts for commentary after a delivery commits. The [scoring code](packages/cricket/src/score.ts) calculates the result of each delivery.
+
+- Add runs off the bat and extras to the team total. A wicket increases the wickets count.
+- Six legal balls complete an over. Wides and no-balls add extras while leaving the legal-ball count where it was.
+- The displayed over number shows completed overs and balls into the next over. `3.2` means three overs and two legal balls. Run rate is six times the runs divided by the legal balls played, and is unavailable before the first legal ball.
+
+For example, if Coastal are **24/1 (3.2)**, a four takes them to **28/1 (3.3)**. A wide after that makes it **29/1 (3.3)**.
+
+### What an innings and a run mean
+
+1. An **innings** is one team’s turn to bat. In **Run 1**, Coastal Kings bat first. Their innings ends at 20 overs or 10 wickets.
+2. Deccan Strikers bat second. Their target is Coastal’s total plus one. The game ends when Deccan reach the target, lose 10 wickets, or finish 20 overs. Level scores at the end are recorded as **Match tied**.
+3. **Run 2** is the next full game. It begins on the next scheduled delivery, normally about 2.5 seconds after the result while the worker is running. The same teams play, with Deccan batting first. The first batting team alternates on later runs.
+
+The match directory currently has **one demo card**. All these games reuse `/matches/demo`. The scoreboard briefly shows the winner or tie below the score. On the next game’s first delivery, it switches back to **Innings 1** with the new opening score. The game number is tracked internally. Each game gets a fresh leaderboard, and older predictions and points remain stored with their original game. Delivery sequence numbers continue across games so reconnects can replay in order.
+
+You can read the internal game number and delivery sequence from the current snapshot in PowerShell.
+
+```powershell
+$snapshot = Invoke-RestMethod 'http://127.0.0.1:4000/api/matches/demo/snapshot'
+$snapshot.score | Select-Object run, innings, battingTeam, runs, wickets, overs, result
+$snapshot.head
+```
+
+### How a ball reaches the page
+
+```mermaid
+flowchart TD
+    Tick["Core worker<br/>Scheduled delivery"] --> Append["Generate and score one delivery"]
+    Admin["Admin selects Add delivery"] --> Gate["Fastify checks admin Bearer token"]
+    Gate --> Append
+    Append --> Commit["PostgreSQL transaction<br/>Save ball, score, outbox and jobs"]
+    Commit --> Relay["Core worker relays outbox event"]
+    Relay --> Valkey["Valkey pub/sub"]
+    Valkey --> Hub["Fastify WebSocket hubs"]
+    Commit --> Snapshot["HTTP snapshot and replay"]
+    Snapshot --> Browser["Next.js match centre"]
+    Hub --> Browser
+    Commit --> AI["AI worker processes commentary and summary jobs"]
+    AI --> Gemini["Gemini returns a structured choice"]
+    Gemini --> AI
+    AI --> Enrich["Save enrichment in PostgreSQL"]
+    Enrich --> Relay
+```
+
+The first page load fetches a snapshot from the API. The browser then follows the WebSocket using its last applied sequence number. If it disconnects, the hub replays the missed balls in order before continuing live. Gemini work runs separately from ball delivery.
+
+### What gets stored
+
+| Data | PostgreSQL storage |
+| --- | --- |
+| Accounts and sessions | `users`, `sessions`, and `access_tokens` hold accounts, roles, password hashes, and session state. |
+| Match progress and scores | `matches` tracks the active game and delivery head. `match_runs` stores simulator state for each game. `deliveries` saves every ball and its updated score. |
+| Predictions and points | `overs` tracks eligibility and final over runs. `predictions` stores one pick per user per game, innings, and over, plus its settled points. |
+| Fan chat | `chat_messages` stores approved posts. The match page shows the latest 100 messages. |
+| Enrichments | `delivery_commentary` and `innings_summaries` store commentary and summaries. |
+
+Chat and predictions currently have no automatic expiry. Valkey carries live events and temporary rate-limit counters. PostgreSQL supplies durable history and replay. The hosted setup uses a separate Render PostgreSQL database. Local Docker records stay local unless explicitly migrated.
+
+## Feature status
+
+| Feature | Status and how to try it |
+| --- | --- |
+| Core auth and roles | Implemented. Create a test fan, sign out, then sign in again. Promote a separate account to exercise the admin route. |
+| Scoreboard and replay | Implemented. Open the demo in two tabs. Disconnect one tab for a few deliveries, then reconnect. |
+| Next-over predictions | Implemented. Pick `0-5`, `6-10`, or `11+` before the over starts. A submission locks on the first ball. Settled predictions earn 10 points for an exact range, 3 for an adjacent range, and 0 otherwise. |
+| Fan chat | Implemented. Guests can read. Signed-in fans can submit five attempts per ten seconds. Gemini approval is required for posts, with `422` for a rejected message and a retryable `503` during moderation outages. |
+| AI commentary and Ask | Implemented. Enable Gemini to use generated commentary and help interpret Ask questions. Common statistics are calculated from stored match data. |
+| G1 · Two WebSocket hubs | Implemented and tested locally with 50 clients across two API instances. Render is configured for two API replicas. Hosted latency remains a release check. |
+| G2 · Three innings highlights | Implemented. Open **Scorecard** after an innings ends. Gemini selects from verified facts, with a match-data summary available during provider outages. |
+| Bonus · Wicket notifications | Implemented and opt-in. Configure VAPID, sign in, and enable **Wicket alerts** in a supported browser. Actual delivery needs a push smoke test on the target deployment. |
+| Bonus · Offline scorecard | Implemented. Open **Scorecard** online first. A supported browser can reopen the saved scorecard offline. |
+| Bonus · Voice Ask | Implemented. **Use voice** fills the question field when browser speech recognition is available. Review it before submitting. |
+| Optional email OTP | Discussed as a future signup flow. Current signup issues a session once registration succeeds. |
+| Public deployment | Configured for Vercel and Render. Publish the site and API URLs once the public smoke check passes. |
+
+To generate a VAPID key pair locally, run the command below. Add both keys and your contact address to the root `.env`. The browser uses the public key to subscribe, and the worker uses the private key to sign push requests. Keep the private key server-side.
+
+```powershell
+pnpm.cmd --filter @krikbuzz/worker exec web-push generate-vapid-keys
+```
+
+## AI usage log
+
+### During development
+
+| Tool | Project use | How the work was checked |
+| --- | --- | --- |
+| OpenAI Codex | Helped research architecture, draft and revise code and documentation, and design contract, replay, and provider-failure tests. | Git history records the changes. The test suite and browser smoke checks verify the resulting behavior. |
+| OpenAI ImageGen | Created the stadium image for the homepage and auth screens. | The image was checked in the responsive web layouts. [Stadium asset](apps/web/public/cricket-night.webp) |
+
+### At runtime
+
+| Feature | What Gemini does | What the app keeps |
+| --- | --- | --- |
+| Ball commentary | Chooses a phrasing format from that ball’s facts. The app renders player names and scores from the delivery. | `delivery_commentary` records the line, whether Gemini contributed, and the model used when present. |
+| Innings summaries | Selects three highlights from facts calculated from the innings. | `innings_summaries` holds the published highlights for that innings. |
+| Ask | Classifies questions the app cannot interpret directly. The server computes and formats the supported answer. | The answer is returned with match context when available. |
+| Chat moderation | Checks the submitted message against the chat policy and returns a structured approval or rejection. | Approved posts record the moderation model. |
+
+The default order is **Gemini 3.5 Flash-Lite → Gemini 3.6 Flash → Gemini 3.1 Flash-Lite**. The app respects cooldowns, switches models on quota or availability errors, and shares one deadline across attempts for an operation. If all models are unavailable, scores, match-data commentary, innings highlights, and common Ask questions still work. Previously approved chat stays readable. Check provider usage and quota in [Google AI Studio](https://aistudio.google.com/rate-limit).
+
+## API contract
+
+Clients can use the paths below on the API origin. The web app proxies HTTP under `/api` and opens WebSockets directly against the API server. Send `Authorization: Bearer <token>` for authenticated requests.
+
+| Route | Access and result |
+| --- | --- |
+| `GET /api/health` | Public. Returns `{"status":"ok"}`. `GET /api/ready` checks PostgreSQL readiness. |
+| `POST /api/auth/signup` | Public. Accepts `{email,password,name}` and returns `{token,user}` when the signup rules pass. |
+| `POST /api/auth/login` | Public. Accepts `{email,password}` and returns `{token,user}`. |
+| `GET /api/matches` | Public. Returns the match directory. |
+| `GET /api/matches/:id/snapshot` | Public. Returns the score, recent balls, prediction target, and current head for page load. |
+| `GET /api/matches/:id/balls?since=<seq>` | Public. Returns `{balls}` in order for every ball after `since` through the head observed at request start. |
+| `/ws?matchId=<id>&since=<seq>` | Public WebSocket. Each data event has `type: "ball"` and an increasing integer `seq`. |
+| `POST /api/matches/:id/predictions` | Bearer. Accepts `{innings,over,bucket}`. |
+| `GET /api/matches/:id/leaderboard` | Public. Returns prediction standings for the current game by default. |
+| `POST /api/matches/:id/chat` | Bearer. Accepts `{text}` and publishes it after moderation approves. |
+| `POST /api/matches/:id/ask` | Bearer. Accepts `{question}` and returns `{answer}` with score context when available. |
+| `POST /api/matches/:id/simulate` | Admin Bearer. Adds one immediate delivery. |
+
+## Tests and verification
+
+From the root, run the workspace checks.
+
+```powershell
+pnpm.cmd lint
+pnpm.cmd typecheck
+pnpm.cmd test
+pnpm.cmd build
+```
+
+Set `AUTH_TEST_DATABASE_URL` and `MATCH_TEST_DATABASE_URL` to **separate, migrated test databases**. Start the live test database from a fresh migration so `demo` has no deliveries. Set `AUTH_TEST_REDIS_URL` to a test Valkey instance or dedicated test database. Run `pnpm db:migrate` with `DATABASE_URL` set to each test database before running `pnpm test`. The [CI workflow](.github/workflows/ci.yml) shows the full setup. Without these test variables, the integration suites skip.
+
+The local suite tests the HTTP contract, login and roles, legal-ball scoring, prediction locks and settlement, chat moderation, and Gemini fallback. The live integration test runs two Fastify hubs with 50 clients, checks delivery within one second in that local run, and verifies exact reconnect replay. Tests use Gemini stubs to cover validation and rate limits. See [contract tests](apps/api/test/contract.test.ts), [live integration tests](apps/api/test/live.integration.test.ts), and [Gemini tests](packages/ai/test/gemini.test.mjs).
 
 ## Deployment
 
-The [deployment runbook](docs/deployment.md) describes Render and Vercel setup, first-run smoke checks, and recovery procedures.
+Use Vercel for `apps/web` and Render for the always-on API, workers, PostgreSQL, and Valkey. Follow the [deployment runbook](docs/deployment.md) for hosting configuration, verification, and recovery. Record the public web and API URLs after the release passes the smoke check.
