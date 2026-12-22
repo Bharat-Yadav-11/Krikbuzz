@@ -17,6 +17,7 @@ import { matchRoutes } from "../src/live/routes.js";
 const databaseUrl = process.env.MATCH_TEST_DATABASE_URL;
 const redisUrl = process.env.AUTH_TEST_REDIS_URL;
 const base = "/api/matches/demo";
+const testPassword = "Krikbuzz7!";
 
 function client<T>(origin: string, path: string) {
   const socket = new WebSocket(origin.replace("http:", "ws:") + path);
@@ -82,7 +83,7 @@ if (databaseUrl && redisUrl) {
     let fan: AuthResponse;
 
     async function register() {
-      const payload = { email: `${randomUUID()}@example.test`, name: "Test Fan", password: "password123" };
+      const payload = { email: `${randomUUID()}@example.test`, name: "Test Fan", password: testPassword };
       const response = await sut.inject({ method: "POST", url: "/api/auth/signup", payload });
       expect(response.statusCode).toBe(201);
       return response.json<AuthResponse>();
@@ -125,7 +126,7 @@ if (databaseUrl && redisUrl) {
       fan = await register();
       const account = await register();
       await db.auth.setRole(account.user.email, "admin");
-      const login = await sut.inject({ method: "POST", url: "/api/auth/login", payload: { email: account.user.email, password: "password123" } });
+      const login = await sut.inject({ method: "POST", url: "/api/auth/login", payload: { email: account.user.email, password: testPassword } });
       admin = login.json<AuthResponse>();
     }, 10_000);
 

@@ -48,6 +48,14 @@ export type AuthResponse = { token: string; user: AuthUser };
 export type LoginInput = { email: string; password: string };
 export type SignupInput = LoginInput & { name: string };
 
+export const signupPasswordRules = [
+  { label: "At least 10 characters", test: (password: string) => Array.from(password).length >= 10 },
+  { label: "One uppercase letter", test: (password: string) => /\p{Lu}/u.test(password) },
+  { label: "One lowercase letter", test: (password: string) => /\p{Ll}/u.test(password) },
+  { label: "One number", test: (password: string) => /\p{Nd}/u.test(password) },
+  { label: "One special character", test: (password: string) => /[\p{P}\p{S}]/u.test(password) }
+] as const;
+
 export type DeliveryScore = {
   batRuns: number;
   extras: { wides: number; noBalls: number; byes: number; legByes: number };

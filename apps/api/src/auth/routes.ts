@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import cookie from "@fastify/cookie";
 import { Algorithm, hash, verify } from "@node-rs/argon2";
-import type { AuthResponse, LoginInput, SignupInput } from "@krikbuzz/contracts";
+import { signupPasswordRules, type AuthResponse, type LoginInput, type SignupInput } from "@krikbuzz/contracts";
 import type { AuthStore } from "@krikbuzz/db";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 
@@ -88,7 +88,7 @@ export const authRoutes: FastifyPluginAsync<AuthOptions> = async (app, options) 
         additionalProperties: false,
         properties: {
           email,
-          password: { type: "string", minLength: 10, maxLength: 128 },
+          password: { type: "string", maxLength: 128 },
           name: { type: "string", minLength: 1, maxLength: 80 }
         }
       },
@@ -98,6 +98,9 @@ export const authRoutes: FastifyPluginAsync<AuthOptions> = async (app, options) 
     const account = request.body.email.toLowerCase();
     const name = request.body.name.trim();
     if (!name) return reply.code(400).send({ error: "INVALID_REQUEST" });
+    if (!signupPasswordRules.every((rule) => rule.test(request.body.password))) {
+      return reply.code(400).send({ error: "PASSWORD_REQUIREMENTS_NOT_MET" });
+    }
     const cooldown = await limitCredentials(request, account);
     if (cooldown) return retryAfter(reply, cooldown);
 

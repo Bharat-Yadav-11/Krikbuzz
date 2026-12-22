@@ -1,18 +1,19 @@
 import { randomUUID } from "node:crypto";
 import type { AuthResponse } from "@krikbuzz/contracts";
 import { openDatabase } from "@krikbuzz/db";
+import { hash } from "@node-rs/argon2";
 import { Redis } from "ioredis";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { createApp } from "../src/app.js";
 import { createRateLimiter } from "../src/auth/rate-limit.js";
 import { authRoutes } from "../src/auth/routes.js";
-import { authorize } from "../src/auth/session.js";
+import { authorize, issueTokens } from "../src/auth/session.js";
 
 const databaseUrl = process.env.AUTH_TEST_DATABASE_URL;
 const redisUrl = process.env.AUTH_TEST_REDIS_URL;
 const origin = "https://test.krikbuzz.example";
-const credentials = { password: "password123", name: "Test Fan" };
+const credentials = { password: "Krikbuzz7!", name: "Test Fan" };
 const authPath = "/api/auth";
 const uniqueEmail = () => `fan-${randomUUID()}@example.test`;
 const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
@@ -69,6 +70,27 @@ if (databaseUrl && redisUrl) {
       expect((await app.inject({ method: "POST", url: `${authPath}/logout`, headers })).statusCode).toBe(204);
       expect((await app.inject({ url: `${authPath}/me`, headers })).statusCode).toBe(401);
       expect((await app.inject({ url: `${authPath}/me`, headers: bearer(signup.token) })).statusCode).toBe(200);
+    });
+
+    it("enforces each signup password rule before writing an account", async () => {
+      const email = uniqueEmail();
+      for (const password of ["Krik7!xyz", "krikbuzz7!", "KRIKBUZZ7!", "Krikbuzz!!", "Krikbuzz77"]) {
+        const response = await app.inject({ method: "POST", url: `${authPath}/signup`, payload: { ...credentials, email, password } });
+        expect(response.statusCode).toBe(400);
+        expect(response.json()).toEqual({ error: "PASSWORD_REQUIREMENTS_NOT_MET" });
+        expect(await db.auth.findCredentials(email)).toBeUndefined();
+      }
+    });
+
+    it("signs in existing accounts whose passwords were accepted under the old policy", async () => {
+      const email = uniqueEmail();
+      const password = "password123";
+      const { digests } = issueTokens();
+      const account = await db.auth.register({ email, name: credentials.name, passwordHash: await hash(password) }, digests);
+      expect(account?.user.email).toBe(email);
+      const response = await app.inject({ method: "POST", url: `${authPath}/login`, payload: { email, password } });
+      expect(response.statusCode).toBe(200);
+      expect(response.json<AuthResponse>().user.email).toBe(email);
     });
 
     it("handles competing signups and prevents signup role overrides", async () => {
