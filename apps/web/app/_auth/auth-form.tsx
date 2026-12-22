@@ -101,22 +101,29 @@ export function AuthForm({ mode, returnPath }: { mode: "login" | "signup"; retur
           </div>
         </div>
         {error && <p role="alert" className="rounded-xl bg-danger-bg px-3.5 py-2.5 text-sm font-semibold text-danger">{error}</p>}
-        <button disabled={pending} className="action-primary w-full">
-          {pending ? (signup ? "Creating account…" : "Signing in…") : (signup ? "Create account" : "Sign in")}
-          {!pending && <ArrowRight size={16} aria-hidden="true" />}
-        </button>
-        {signup && (
-          <ul id="password-rules" aria-label="Password requirements"
-            className={`${passwordFocused ? "grid" : "hidden"} gap-x-4 gap-y-2 text-xs font-semibold min-[380px]:grid-cols-2`}>
-            {signupPasswordRules.map(({ label }, index) => {
-              const met = passwordChecks[index];
-              return <li key={label} className={`flex items-center gap-1.5 ${met ? "text-pitch" : "text-muted"}`}>
-                {met ? <Check size={14} aria-hidden="true" className="shrink-0" /> : <Circle size={12} aria-hidden="true" className="shrink-0" />}
-                {label}<span className="sr-only">{met ? ", met" : ", required"}</span>
-              </li>;
-            })}
-          </ul>
-        )}
+        <div>
+          <button disabled={pending} className="action-primary w-full">
+            {pending ? (signup ? "Creating account…" : "Signing in…") : (signup ? "Create account" : "Sign in")}
+            {!pending && <ArrowRight size={16} aria-hidden="true" />}
+          </button>
+          {signup && (
+            <div aria-hidden={!passwordFocused}
+              className={`grid transition-[grid-template-rows,opacity] duration-200 ease-in-out motion-reduce:transition-none ${passwordFocused ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}>
+              <div className="min-h-0 overflow-hidden">
+                <ul id="password-rules" aria-label="Password requirements"
+                  className="mt-4 grid gap-x-4 gap-y-2 text-xs font-semibold min-[380px]:grid-cols-2">
+                  {signupPasswordRules.map(({ label }, index) => {
+                    const met = passwordChecks[index];
+                    return <li key={label} className={`flex items-center gap-1.5 ${met ? "text-pitch" : "text-muted"}`}>
+                      {met ? <Check size={14} aria-hidden="true" className="shrink-0" /> : <Circle size={12} aria-hidden="true" className="shrink-0" />}
+                      {label}<span className="sr-only">{met ? ", met" : ", required"}</span>
+                    </li>;
+                  })}
+                </ul>
+              </div>
+            </div>
+          )}
+        </div>
       </form>
       <p className="mt-5 border-t border-divider pt-4 text-center text-sm text-muted">
         {signup ? "Already have an account? " : "New to Krikbuzz? "}<Link className="font-extrabold text-pitch underline" href={switchPath}>{signup ? "Sign in" : "Create an account"}</Link>
