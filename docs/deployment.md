@@ -46,11 +46,11 @@ Create separate accounts for a fan and an evaluator admin on the target environm
 
 ## Smoke check
 
-1. Verify `/api/health` returns `{"status":"ok"}` and `/api/ready` returns `{"status":"ready"}` on the API origin.
-2. Open `/matches/demo` and verify the head advances continually. Refresh, disconnect for several deliveries, and reconnect with your last seen sequence. Check the same deliveries through HTTP history.
-3. Sign up through the web app. Sign out and sign back in. Test an early prediction and its standings after settlement. Check a benign chat message and moderation rejection in staging. Ask about the score and an unrelated statistic.
-4. Run the local integration checks against a fresh staging fixture before launch. Monitor receive latency from the intended audience's region. Verify actual AI quotas, moderation deadlines, and webhook or notification credentials for enabled features.
-5. Publish the Vercel site and API endpoint URLs. Evaluators can open `wss://<API_HOST>/ws?matchId=demo&since=<seq>` on the public API host.
+1.  Verify `/api/health` returns `{"status":"ok"}` and `/api/ready` returns `{"status":"ready"}` on the API origin.
+2.  Open `/matches/demo` and verify the head advances continually. Refresh, disconnect for several deliveries, and reconnect with your last seen sequence. Check the same deliveries through HTTP history.
+3.  Sign up through the web app. Sign out and sign back in. Test an early prediction and its standings after settlement. Check a benign chat message and moderation rejection in staging. Ask about the score and an unrelated statistic.
+4.  Run the local integration checks against a fresh staging fixture before launch. Monitor receive latency from the intended audience's region. Verify actual AI quotas, moderation deadlines, and webhook or notification credentials for enabled features.
+5.  Publish the Vercel site and API endpoint URLs. Evaluators can open `wss://<API_HOST>/ws?matchId=demo&since=<seq>` on the public API host.
 
 ### Simulator and bonus walkthrough
 

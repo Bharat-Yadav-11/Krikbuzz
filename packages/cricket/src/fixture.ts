@@ -2,7 +2,7 @@ import type { BallEvent, DeliveryScore, PredictionBucket, PredictionTarget, Scor
 import { predictionBuckets } from "@krikbuzz/contracts";
 import { applyDelivery, describeInnings, type InningsTotals } from "./score.js";
 
-const teams = [
+export const demoTeams = [
   { name: "Coastal Kings", players: ["Asha Rao", "Mira Singh", "Anya Patel", "Nisha Shah", "Ira Das", "Rhea Kapoor", "Diya Sethi", "Tara Bose", "Sana Roy", "Neha Menon", "Leela Joshi"] },
   { name: "Deccan Strikers", players: ["Kavya Iyer", "Riya Mehta", "Zoya Sen", "Reva Nair", "Sia Verma", "Meera Jain", "Ishita Paul", "Avni Malik", "Naina Reddy", "Ritu Khan", "Maya Sinha"] }
 ] as const;
@@ -46,8 +46,8 @@ export function playDelivery(previous: FixtureState, seq: number, time: Date) {
   const state: FixtureState = previous.inningsComplete
     ? { ...newFixture(previous.run), innings: 2, firstInningsRuns: previous.totals.runs }
     : previous;
-  const firstTeam = previous.run % 2 === 1 ? teams[0] : teams[1];
-  const secondTeam = previous.run % 2 === 1 ? teams[1] : teams[0];
+  const firstTeam = previous.run % 2 === 1 ? demoTeams[0] : demoTeams[1];
+  const secondTeam = previous.run % 2 === 1 ? demoTeams[1] : demoTeams[0];
   const [batting, bowling] = state.innings === 1 ? [firstTeam, secondTeam] : [secondTeam, firstTeam];
   const outcome = roll(seq, state.run);
   const delivery: DeliveryScore = { batRuns: 0, extras: { wides: 0, noBalls: 0, byes: 0, legByes: 0 }, wicket: false };

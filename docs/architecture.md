@@ -30,7 +30,7 @@ flowchart LR
         KV -->|Pub/sub to both hubs| API
         API -->|Rate-limit counters| KV
     end
-    API -->|Moderation and Ask intent| Gemini["Gemini API"]
+    API -->|Moderation and Ask evidence selection| Gemini["Gemini API"]
     AI -->|Commentary and innings highlights| Gemini
     AI -->|Wicket notification| Push["Browser push service"]
     Push --> Browser
@@ -166,16 +166,16 @@ If the client saw `100` and the head is now `102`, the hub sends `101` and `102`
 
 ### Commentary and innings summaries
 
-- Every ball commit queues a commentary job, including extras. The worker claims it briefly, calls Gemini outside the database transaction, and checks the returned format choice. The worker renders the line from the stored delivery and publishes it through the auxiliary room. A commentary row records the model used when Gemini contributed.
+- Every ball commit queues a commentary job, including extras. The worker calls Gemini outside the database transaction for a short, playful reaction. It screens the reaction for extra statistical claims and recent repeats, then joins it to the verified delivery outcome and publishes it through the auxiliary room. A commentary row records the model used when Gemini contributed.
 - The browser renders a line from the ball data while commentary is pending. The worker saves a match-data line when Gemini is unavailable and can replace it with an AI line if a bounded retry succeeds. Model cooldowns defer retries. `GEMINI_BALL_COMMENTARY=false` saves match-data lines directly.
 - An innings-ending delivery queues a summary job. The worker computes verified candidate highlights, accepts three distinct indices from Gemini, and falls back to three calculated highlights during provider outages. PostgreSQL stores the published text under the match, run, and innings, and the scorecard displays it.
 
 ### Ask the Match
 
-1. Match common questions deterministically and use the model to classify other questions within a fixed intent schema. Support score, wickets, run rate, top scorer and boundary leaders. Reject unsupported scopes or questions without enough data.
-2. Resolve the run, innings and `asOfSeq` in one authoritative snapshot. Execute predefined parameterized queries or verified calculations, handle ties, and mark unavailable stats explicitly.
-3. Render the answer from the verified facts. Common questions require no model request. If every model is unavailable and the question cannot be classified locally, show the supported question types so the user can rephrase it. The model never gets database access or executes commands.
-4. Return `{answer}`, with optional scope metadata. For example, “Asha Rao leads the first innings with 42 runs as of ball 103” is rendered only when the fact bundle supports it. Say “That statistic isn’t available in the match data” for unsupported questions. Bound context size, deadline and access per user and globally. Cache reusable answers by normalized intent and full data scope. Keep user identifiers and provider keys out of prompts.
+1. Read the current run and delivery head from the match snapshot. Retrieve deliveries from both innings through that head and reuse the scorecard calculation for team and player figures.
+2. Narrow the evidence by team alias, player name, and explicit innings. Check the simulated lineup so a player with no recorded figures can be distinguished from an unrelated name. A question about Coastal Kings can reach their innings while Deccan Strikers are batting.
+3. Give Gemini the question and the relevant evidence with numeric IDs. Accept up to three valid IDs and render their verified sentences. The model can choose the evidence and answer style. The app supplies every name and number from stored facts. A local fallback covers common questions when Gemini is unavailable.
+4. Return `{answer}` and the snapshot sequence when evidence supports the answer. Repeated supported questions get some variation in phrasing while the underlying figures stay the same. Access, context size and model time stay bounded.
 
 ## Deployment and operations
 

@@ -1,6 +1,7 @@
 import { Readable } from "node:stream";
 import { askMatch, moderate } from "@krikbuzz/ai";
 import { predictionBuckets, trustedPushEndpoint, type PredictionBucket } from "@krikbuzz/contracts";
+import { demoTeams } from "@krikbuzz/cricket";
 import type { AuthStore, EngagementStore, MatchStore, PushStore } from "@krikbuzz/db";
 import type { FastifyPluginAsync, FastifyReply } from "fastify";
 
@@ -194,10 +195,12 @@ export const matchRoutes: FastifyPluginAsync<Options> = async (app, { store, fan
     if (askRequests >= 12) return reply.code(503).send({ error: "ASK_BUSY" });
     askRequests++;
     try {
-      const innings = /\b(?:first innings|innings 1)\b/i.test(question) ? 1
-        : /\b(?:second innings|innings 2)\b/i.test(question) ? 2 : snapshot.score?.innings;
-      const balls = snapshot.score && innings ? await store.innings(request.params.id, snapshot.score.run, innings) : [];
-      return askMatch(question, balls.filter((ball) => ball.seq <= snapshot.head));
+      const balls = snapshot.score ? await store.innings(request.params.id, snapshot.score.run) : [];
+      return askMatch(question, {
+        scorecard: toScorecard(balls.filter((ball) => ball.seq <= snapshot.head)),
+        teams: snapshot.match.id === "demo" && snapshot.match.simulated ? demoTeams : [],
+        asOfSeq: snapshot.head
+      });
     } finally {
       askRequests--;
     }

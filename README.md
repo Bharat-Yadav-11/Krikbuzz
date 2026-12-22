@@ -173,9 +173,9 @@ pnpm.cmd --filter @krikbuzz/worker exec web-push generate-vapid-keys
 
 | Feature | What Gemini does | What the app keeps |
 | --- | --- | --- |
-| Ball commentary | Chooses a phrasing format from that ball’s facts. The app renders player names and scores from the delivery. | `delivery_commentary` records the line, whether Gemini contributed, and the model used when present. |
+| Ball commentary | Writes a short, playful reaction to the delivery. The app states the outcome from stored ball data and screens the reaction for extra claims and recent repeats. | `delivery_commentary` records the line, whether Gemini contributed, and the model used when present. |
 | Innings summaries | Selects three highlights from facts calculated from the innings. | `innings_summaries` holds the published highlights for that innings. |
-| Ask | Classifies questions the app cannot interpret directly. The server computes and formats the supported answer. | The answer is returned with match context when available. |
+| Ask | Selects evidence for the question from verified scorecard facts retrieved for both innings. The server narrows the evidence by team or player and renders the selected facts. | The answer includes the delivery sequence used for the snapshot and the innings when the evidence belongs to just one. |
 | Chat moderation | Checks the submitted message against the chat policy and returns a structured approval or rejection. | Approved posts record the moderation model. |
 
 The default order is **Gemini 3.5 Flash-Lite → Gemini 3.6 Flash → Gemini 3.1 Flash-Lite**. The app respects cooldowns, switches models on quota or availability errors, and shares one deadline across attempts for an operation. If all models are unavailable, scores, match-data commentary, innings highlights, and common Ask questions still work. Previously approved chat stays readable. Check provider usage and quota in [Google AI Studio](https://aistudio.google.com/rate-limit).

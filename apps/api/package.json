@@ -14,6 +14,7 @@
     "@fastify/cookie": "11.1.6",
     "@krikbuzz/ai": "workspace:*",
     "@krikbuzz/contracts": "workspace:*",
+    "@krikbuzz/cricket": "workspace:*",
     "@krikbuzz/db": "workspace:*",
     "@node-rs/argon2": "2.2.2",
     "fastify": "5.12.10",

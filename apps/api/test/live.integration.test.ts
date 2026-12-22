@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
-import { commentaryFor, inningsHighlights } from "@krikbuzz/ai";
+import { commentaryFor, deliveryOutcome, inningsHighlights } from "@krikbuzz/ai";
 import { ballChannel, roomChannel, type AuthResponse, type BallEvent, type MatchSnapshot, type RoomEvent } from "@krikbuzz/contracts";
 import { openDatabase } from "@krikbuzz/db";
 import { Redis } from "ioredis";
@@ -72,8 +72,11 @@ if (databaseUrl && redisUrl) {
           default: response.end(JSON.stringify(geminiReply({ rejected: message === "Test rejection" }))); return;
         }
       }
-      const plan = properties.variant ? { variant: "score" } : properties.indices ? { indices: [0, 1, 2] }
-        : properties.intent ? { intent: "unsupported" } : { contextFirst: true };
+      const { question, evidence } = JSON.parse(body.contents[0].parts[0].text);
+      const plan = properties.aside ? { aside: "Like a commuter hitting every green light." }
+        : properties.indices ? { indices: [0, 1, 2] }
+          : { factIds: question?.includes("runs") ? evidence.filter((fact: { stat: string }) => fact.stat === "team-runs").map((fact: { id: number }) => fact.id) : [],
+            style: "direct" };
       response.end(JSON.stringify(geminiReply(plan)));
     });
     const providerKeys = ["GEMINI_API_KEY", "GEMINI_API_ORIGIN", "GEMINI_MODEL", "GEMINI_FALLBACK_MODELS", "VAPID_PUBLIC_KEY"] as const;
@@ -216,7 +219,7 @@ if (databaseUrl && redisUrl) {
       const ball = await db.engagement.ball(job.matchId, job.seq);
       if (!ball) throw new Error("Delivery was not persisted");
       const line = await commentaryFor(ball);
-      expect(line.text).toContain(`${ball.score.runs}/${ball.score.wickets}`);
+      expect(line.text).toBe(`${deliveryOutcome(ball)}. Like a commuter hitting every green light.`);
       expect(line.model).toBe("test-fallback");
       await db.jobs.saveComment(job, { seq: ball.seq, text: line.text, generated: true }, line.model);
       expect((await sut.inject(`${base}/commentary`)).json().comments).toContainEqual({ seq: ball.seq, text: line.text, generated: true });
@@ -242,9 +245,11 @@ if (databaseUrl && redisUrl) {
       const ask = { method: "POST" as const, url: `${base}/ask`, headers: session(user.token) };
       const answer = await sut.inject({ ...ask, payload: { question: "What is the current score?" } });
       expect(answer.statusCode).toBe(200);
-      expect(answer.json()).toMatchObject({ answer: expect.stringContaining(`${snapshot.score?.runs} runs`), asOfSeq: snapshot.head });
+      expect(answer.json()).toMatchObject({
+        answer: expect.stringContaining(`${snapshot.score?.runs}/${snapshot.score?.wickets}`), asOfSeq: snapshot.head
+      });
       const unclear = await sut.inject({ ...ask, payload: { question: "Where do things stand?" } });
-      expect(unclear.json().answer).toContain("Try asking for the current score");
+      expect(unclear.json().answer).toContain("isn’t available in the match data");
       expect(await inningsHighlights(snapshot.balls)).toHaveLength(3);
     });
 
