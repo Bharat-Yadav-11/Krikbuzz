@@ -48,7 +48,10 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
         </main>
         <footer className="border-t border-divider bg-surface">
           <div className="site-shell flex flex-wrap items-center justify-between gap-x-5 gap-y-2 py-5 text-sm text-muted">
-            <Link href="/" className="font-extrabold text-ink">Krikbuzz Live</Link>
+            <div>
+              <Link href="/" className="font-extrabold text-ink">Krikbuzz Live</Link>
+              <p className="mt-1 text-xs">© 2026 Krikbuzz. All rights reserved.</p>
+            </div>
             <Link href="/#matches" className="font-semibold hover:underline">Browse matches</Link>
           </div>
         </footer>
