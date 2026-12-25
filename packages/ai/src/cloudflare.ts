@@ -27,8 +27,8 @@ export async function cloudflareAside(config: CloudflareConfig, outcome: string,
     method: "POST", redirect: "error", signal: AbortSignal.timeout(6_000),
     headers: { Authorization: `Bearer ${config.token}`, "Content-Type": "application/json" },
     body: JSON.stringify({
-      messages: [{ role: "user", content: `Live T20: ${outcome}. Write a cheeky commentator's joke about ${cue}. Use a complete sentence with a cricket term. 5-9 words. No invented play, names or stats. Line only.` }],
-      max_tokens: 20
+      messages: [{ role: "user", content: `T20: ${outcome}. Dry cricket wit about ${cue}. One short line, 5-7 words. No stats or invented play.` }],
+      max_tokens: 18
     })
   });
   if (!response.ok) {

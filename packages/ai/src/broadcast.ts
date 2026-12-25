@@ -93,5 +93,10 @@ export function broadcastCall(ball: BallEvent, previous: readonly BallEvent[] = 
 
 export function formatDelivery(ball: BallEvent, previous: readonly BallEvent[] = []) {
   const { lead, reserve } = broadcastCall(ball, previous);
-  return reserve ? `${lead} ${reserve}` : lead;
+  if (!reserve) return lead;
+  // Avoid repeating a scripted punchline in the same stretch of play.
+  for (const earlier of previous) {
+    if (earlier.run === ball.run && earlier.innings === ball.innings && broadcastCall(earlier).reserve === reserve) return lead;
+  }
+  return lead + " " + reserve;
 }

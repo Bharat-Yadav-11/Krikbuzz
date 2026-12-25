@@ -30,7 +30,8 @@ test("checks the audience once per ball and shares a verified Granite line acros
     assert.equal(options.headers.Authorization, "Bearer test-token");
     const { messages, max_tokens } = JSON.parse(options.body);
     assert.equal(messages[0].role, "user");
-    assert.equal(max_tokens, 20);
+    assert.equal(max_tokens, 18);
+    assert.match(messages[0].content, /5-7 words/);
     return Response.json({ success: true, result: {
       choices: [{ message: { content: '"The bowler might fancy a quieter spell!"' }, finish_reason: "stop" }]
     } });
@@ -57,22 +58,19 @@ test("keeps a verified Granite response when the next delivery is already live",
   assert.match(line.text, /skipper/);
 });
 
-test("rechecks viewers before one timeout retry and preserves its model", async (t) => {
+test("a timeout does not spend a second Granite request on the same ball", async (t) => {
   const delivery = ball(35);
-  let calls = 0;
-  t.mock.method(globalThis, "fetch", async () => {
-    if (++calls === 1) throw new DOMException("Timed out", "TimeoutError");
-    return Response.json({ success: true, result: { response: "The bowler deserves a quiet word here!" } });
+  const fetch = t.mock.method(globalThis, "fetch", async () => {
+    throw new DOMException("Timed out", "TimeoutError");
   });
   const comment = createCommentator(viewers, "audit");
-  const initial = await comment("demo", delivery, 1);
-  assert.equal(initial.model, null);
-  assert.equal(initial.retryAfter, 500);
-  const idle = createCommentator({ zcount: async () => 0 }, "audit");
-  assert.equal((await idle("demo", delivery, 2)).model, null);
-  assert.equal(calls, 1);
-  assert.equal((await comment("demo", delivery, 2)).model, model);
-  assert.equal(calls, 2);
+  for (const attempt of [1, 2]) {
+    const result = await comment("demo", delivery, attempt);
+    assert.equal(result.text, formatDelivery(delivery));
+    assert.equal(result.model, null);
+    assert.equal(result.retryAfter, undefined);
+  }
+  assert.equal(fetch.mock.callCount(), 1);
 });
 
 test("skips AI with no viewers, unavailable presence, stale work or a reclaimed delivery", async (t) => {

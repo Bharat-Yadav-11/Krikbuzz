@@ -56,3 +56,21 @@ test("sends cricket cues to Granite and rejects unrelated jokes or an invented c
   for (const seq of [17, 18, 19]) await assert.rejects(commentaryFor(ball(seq), config), /unsuitable/);
   assert.match(broadcastCall(ball(20, 0, { legal: false, extras: { noBalls: 1 } })).lead, /Free hit/);
 });
+
+test("keeps the delivery but rests a recently used scripted joke", () => {
+  const wide = { legal: false, extras: { wides: 1, noBalls: 0, byes: 0, legByes: 0 } };
+  const first = ball(13, 0, wide);
+  const next = ball(16, 0, wide);
+  const { lead, reserve } = broadcastCall(next);
+  assert.ok(reserve);
+  assert.equal(formatDelivery(next, [first, ball(14, 1), ball(15, 1)]), lead);
+  assert.equal(formatDelivery(next, [{ ...first, run: 0 }]), lead + " " + reserve);
+});
+
+test("rejects umpire accusations and invented shots on leg byes", async (t) => {
+  const config = cloudflareConfig({ CLOUDFLARE_ACCOUNT_ID: "test", CLOUDFLARE_API_TOKEN: "test" });
+  const lines = ["Looks like the umpire has some explaining to do!", "Batter showing serious stroke play today!"];
+  t.mock.method(globalThis, "fetch", async () => Response.json({ success: true, result: { response: lines.shift() } }));
+  const bye = ball(14, 0, { extras: { noBalls: 0, wides: 0, byes: 0, legByes: 1 } });
+  for (let i = 0; i < 2; i++) await assert.rejects(commentaryFor(bye, config), /unsuitable/);
+});

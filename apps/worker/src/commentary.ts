@@ -11,7 +11,7 @@ export function createCommentator(redis: Pick<Redis, "zcount">, namespace: strin
   return async function comment(matchId: string, ball: BallEvent, attempts: number, previous: readonly BallEvent[] = []) {
     const fallback = { text: formatDelivery(ball, previous), model: null, retryAfter: undefined };
     if (!enabled) return fallback;
-    if (cloudflare && (attempts > 2 || Date.now() - Date.parse(ball.recordedAt) >= 4 * demoIntervalMs)) return fallback;
+    if (cloudflare && (attempts > 1 || Date.now() - Date.parse(ball.recordedAt) >= 4 * demoIntervalMs)) return fallback;
     const active = await redis.zcount(audienceKey(namespace, matchId), `(${Date.now()}`, "+inf").catch(() => 0);
     if (Boolean(active) !== watching.has(matchId)) {
       if (active) watching.add(matchId);
@@ -22,10 +22,7 @@ export function createCommentator(redis: Pick<Redis, "zcount">, namespace: strin
     try {
       return { ...await commentaryFor(ball, cloudflare, previous), retryAfter: undefined };
     } catch (error) {
-      if (cloudflare) {
-        const timedOut = error instanceof Error && error.name === "TimeoutError";
-        return timedOut && attempts === 1 ? { ...fallback, retryAfter: 500 } : fallback;
-      }
+      if (cloudflare) return fallback;
       const delay = Math.min(120_000, 2_000 * 2 ** attempts);
       return { ...fallback, retryAfter: error instanceof GeminiUnavailable ? Math.max(delay, error.retryAfterMs) : delay };
     }
