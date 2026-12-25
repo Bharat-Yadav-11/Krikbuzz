@@ -4,8 +4,8 @@ import type { ChatMessage, InningsSummary, LeaderboardEntry, PredictionBucket, P
 import { predictionBuckets } from "@krikbuzz/contracts";
 import { ChevronRight, Mic, SendHorizontal, Sparkles } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState, type FormEvent } from "react";
-import { fanRequest } from "../../_auth/client";
+import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
+import { fanRequest, getSessionUser, subscribeToSession } from "../../_auth/client";
 
 export const panelClass = "surface p-5 sm:p-6";
 const inputClass = "min-h-11 rounded-xl border border-divider bg-soft px-3 py-2.5 text-ink";
@@ -41,26 +41,10 @@ export function PredictionPanel({ base, target, score }: { base: string; target:
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-  const [results, setResults] = useState<{ innings: number; over: number; bucket: PredictionBucket; points: number | null; status: string }[]>([]);
+  const user = useSyncExternalStore(subscribeToSession, getSessionUser, () => null);
   const run = target?.run ?? score?.run ?? 1;
   const over = target?.over;
   const innings = target?.innings;
-
-  useEffect(() => {
-    let active = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    function load() {
-      void fanRequest(`${base}/predictions?run=${run}`).then(async (response) => {
-        if (!response.ok || !active) return;
-        const value = await response.json();
-        if (!active) return;
-        setResults(value.predictions);
-        timer = setTimeout(load, 6_000);
-      }).catch(() => undefined);
-    }
-    load();
-    return () => { active = false; if (timer) clearTimeout(timer); };
-  }, [base, run, over, innings, message]);
 
   async function predict(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -86,22 +70,83 @@ export function PredictionPanel({ base, target, score }: { base: string; target:
       {message && <p role="status" className="text-sm text-pitch">{message}</p>}
       <ActionError message={error} base={base} tab="predictions" />
     </form> : <p className="mt-3 text-muted">Predictions open when the next over is known.</p>}
-    {results.length > 0 && <ul className="mt-5 divide-y divide-divider border-t border-divider">
-      {results.map((result) => <li key={`${result.innings}-${result.over}`} className="py-2 text-sm">
-        Innings {result.innings}, over {result.over} · {result.bucket} · {result.status === "void" ? "Void" : result.points === null ? "Pending" : `${result.points} points`}
-      </li>)}
-    </ul>}
+    {user && <PredictionHistory key={user.id} personal path={`${base}/predictions?scope=all`} revision={`${run}-${innings}-${over}-${message}`} />}
   </section>;
 }
 
-export function LeaderboardPanel({ rankings }: { rankings: LeaderboardEntry[] }) {
+type PickResult = {
+  run: number; innings: number; over: number; bucket: PredictionBucket;
+  points: number | null; runs: number; status: string;
+};
+
+function PredictionHistory({ path, revision, personal = false }: { path: string; revision: string | LeaderboardEntry; personal?: boolean }) {
+  const [offset, setOffset] = useState(0);
+  const [page, setPage] = useState<{ predictions: PickResult[]; more: boolean }>();
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function load() {
+      const url = path + (path.includes("?") ? "&" : "?") + "offset=" + offset;
+      const response = await (personal ? fanRequest(url) : fetch(url, { cache: "no-store", signal: controller.signal }));
+      if (controller.signal.aborted || (personal && response.status === 401)) return;
+      if (!response.ok) throw new Error("History unavailable");
+      const value = await response.json();
+      if (!controller.signal.aborted) {
+        setFailed(false);
+        setPage(value);
+      }
+    }
+    async function refresh() {
+      try { await load(); }
+      catch { if (!controller.signal.aborted) setFailed(true); }
+      if (personal && !controller.signal.aborted) timer = setTimeout(refresh, 6_000);
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    void refresh();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [path, offset, revision, personal]);
+
+  if (failed) return <p role="alert" className="py-3 text-sm">Couldn’t load predictions. Please try again.</p>;
+  if (!page) return personal ? null : <p role="status" className="py-3 text-sm">Loading predictions…</p>;
+  if (!page.predictions.length && !offset) return null;
+  return <div className="mt-3 text-sm">
+    <ul className="divide-y divide-divider">
+      {page.predictions.map((pick) => <li key={`${pick.run}-${pick.innings}-${pick.over}`} className="flex items-center justify-between gap-2 py-3">
+        <div><p className="font-bold">Game {pick.run} · Innings {pick.innings} · Over {pick.over}</p>
+          <p className="mt-1 text-muted">Picked {pick.bucket} runs{pick.points !== null && ` · Actual ${pick.runs}`}</p></div>
+        <strong className="shrink-0 tabular-nums text-pitch">{pick.points === null ? (pick.status === "void" ? "Void" : "Pending") : `+${pick.points} pts`}</strong>
+      </li>)}
+    </ul>
+    {(offset > 0 || page.more) && <div className="flex justify-between py-2 font-bold">
+      <button disabled={!offset} className="disabled:opacity-40" onClick={() => { setPage(undefined); setOffset(offset - 20); }}>Newer</button>
+      <button disabled={!page.more} className="disabled:opacity-40" onClick={() => { setPage(undefined); setOffset(offset + 20); }}>Older</button>
+    </div>}
+  </div>;
+}
+
+export function LeaderboardPanel({ base, rankings }: { base: string; rankings: LeaderboardEntry[] }) {
+  const [expanded, setExpanded] = useState<string | null>(null);
   return <section className={panelClass}>
-    <h2 className={panelHeading}>Leaderboard</h2>
-    {rankings.length ? <table className="mt-4 w-full text-left text-sm">
-      <thead><tr className="bg-paper text-muted"><th scope="col" className="rounded-l-lg px-3 py-2.5">Rank</th><th scope="col">Fan</th><th scope="col" className="rounded-r-lg px-3 text-right">Points</th></tr></thead>
-      <tbody>{rankings.map((entry) => <tr key={entry.userId} className="border-t border-divider">
-        <td className="px-3 py-3 font-extrabold">{entry.rank}</td><td className="font-bold">{entry.name}</td><td className="px-3 text-right font-extrabold tabular-nums text-pitch">{entry.points}</td></tr>)}</tbody>
-    </table> : <p className="mt-3 text-muted">Scores appear here after predictions are settled.</p>}
+    <h2 className={panelHeading}>All-time top 10</h2>
+    {rankings.length ? <ol className="mt-4 divide-y divide-divider">
+      {rankings.map((entry) => {
+        const open = expanded === entry.userId;
+        return <li key={entry.userId}>
+          <button className="flex w-full items-center gap-3 py-4 text-left font-bold" aria-expanded={open}
+            onClick={() => setExpanded(open ? null : entry.userId)}>
+            <span className="w-6 text-muted">{entry.rank}</span>
+            <span className="min-w-0 flex-1 break-words">{entry.name}</span>
+            <span className="font-extrabold tabular-nums text-pitch">{entry.points} pts</span>
+            <span aria-hidden="true" className="text-xl text-muted">{open ? "−" : "+"}</span>
+          </button>
+          {open && <div className="rounded-xl bg-soft px-4 py-2">
+            <p className="text-xs font-bold text-muted">10 exact · 3 adjacent · 0 missed</p>
+            <PredictionHistory path={`${base}/leaderboard/${entry.userId}`} revision={entry} />
+          </div>}
+        </li>;
+      })}
+    </ol> : <p className="mt-3 text-muted">Scores appear here after predictions are settled.</p>}
   </section>;
 }
 

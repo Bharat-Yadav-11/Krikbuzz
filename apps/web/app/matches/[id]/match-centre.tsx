@@ -26,7 +26,11 @@ async function read<T>(path: string): Promise<T | undefined> {
 
 function mergeRecent<T extends { seq: number }>(existing: T[], incoming: T[], size: number) {
   const bySequence = new Map(existing.map((item) => [item.seq, item]));
-  for (const item of incoming) bySequence.set(item.seq, item);
+  for (const item of incoming) {
+    const current = bySequence.get(item.seq);
+    if (current && "generated" in current && current.generated && "generated" in item && !item.generated) continue;
+    bySequence.set(item.seq, item);
+  }
   return [...bySequence.values()].sort((a, b) => a.seq - b.seq).slice(-size);
 }
 
@@ -53,7 +57,7 @@ function LiveFeed({ balls, comments }: { balls: BallEvent[]; comments: MatchComm
           <span className="pt-1.5 text-xs font-extrabold tabular-nums text-muted" title={`Delivery ${ball.seq}`}>{ball.over - 1}.{ball.ballInOver}</span>
           <BallChip ball={ball} />
           <div className="pt-0.5"><p className={ball.wicket ? "font-extrabold" : "font-bold"}>{comment?.text ?? summarizeBall(ball)}</p>
-            <p className="mt-1 text-xs leading-relaxed font-semibold text-muted">{ball.bowler} to {ball.batter}{comment?.generated ? " · AI commentary" : ""}</p></div>
+            <p className="mt-1 text-xs leading-relaxed font-semibold text-muted">{ball.bowler} to {ball.batter}{comment?.generated ? " · AI commentary" : " · Match commentary"}</p></div>
         </li>;
       })}</ol>}
   </section>;
@@ -77,17 +81,17 @@ export function MatchCentre({ initial, socketOrigin, initialTab }: { initial: Ma
     void read<{ messages: ChatMessage[] }>(`${base}/chat`).then((result) => {
       if (result) setChat((current) => mergeRecent(current, result.messages, 100));
     });
-    void read<{ leaderboard: LeaderboardEntry[] }>(`${base}/leaderboard`).then((result) => {
+    if (tab === "leaderboard") void read<{ leaderboard: LeaderboardEntry[] }>(`${base}/leaderboard`).then((result) => {
       if (result) setRankings(result.leaderboard);
     });
-  }, [base]);
+  }, [base, tab]);
 
   const roomEvent = useCallback((event: RoomEvent) => {
     if (event.type === "chat") addMessage(event.message);
     else if (event.type === "commentary") setComments((current) => mergeRecent(current, [event.comment], 100));
-    else if (event.type === "leaderboard") void read<{ leaderboard: LeaderboardEntry[] }>(`${base}/leaderboard`)
+    else if (tab === "leaderboard" && event.type === "leaderboard") void read<{ leaderboard: LeaderboardEntry[] }>(`${base}/leaderboard`)
       .then((result) => { if (result) setRankings(result.leaderboard); });
-  }, [addMessage, base]);
+  }, [addMessage, base, tab]);
 
   useRoom(initial.match.id, socketOrigin, roomEvent, loadRoom);
 
@@ -173,7 +177,7 @@ export function MatchCentre({ initial, socketOrigin, initialTab }: { initial: Ma
         {tab === "live" && <LiveFeed balls={snapshot.balls} comments={comments} />}
         {tab === "scorecard" && <ScorecardPanel card={card} unavailable={cardUnavailable} />}
         {tab === "predictions" && <PredictionPanel base={base} target={snapshot.predictionTarget} score={score} />}
-        {tab === "leaderboard" && <LeaderboardPanel rankings={rankings} />}
+        {tab === "leaderboard" && <LeaderboardPanel base={base} rankings={rankings} />}
         {tab === "chat" && <ChatPanel base={base} messages={chat} onMessage={addMessage} />}
         {tab === "ask" && <AskPanel base={base} />}
       </div>

@@ -40,9 +40,9 @@ Set `GEMINI_MODEL` and `GEMINI_FALLBACK_MODELS` on the API and AI worker to over
 
 In Render, open **Environment** on the service that runs the AI worker. For a combined API and worker deployment, use that single web service. Set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` from [Workers AI REST setup](https://developers.cloudflare.com/workers-ai/get-started/rest-api/). Set `CLOUDFLARE_AI_MODEL=@cf/ibm-granite/granite-4.0-h-micro` or leave the model unset for that default. Store these in the backend environment only. Keep `GEMINI_API_KEY` for moderation, Ask and highlights.
 
-Deploy the backend and the web app together so visibility changes reach the API. Cloudflare takes precedence for ball reactions, even with `GEMINI_BALL_COMMENTARY=false`. The default viewer check uses the shared Redis namespace. For a strict every-ball evaluation set `COMMENTARY_VIEWERS_ONLY=false` and budget for idle deliveries too.
+Deploy the API and worker on Render and the web app on Vercel together. Use the same REDIS_URL and REALTIME_NAMESPACE for both backend processes. Remove obsolete COMMENTARY_VIEWERS_ONLY overrides. In Render logs, check “Commentary audience changed” for active true after opening one match or admin page and false after hiding all tabs for ten seconds plus one delivery interval. Calls already in flight can finish. Check Workers AI request counts separately because a response can fail validation even when inference succeeds.
 
-Open the demo in a visible tab, then check `/api/matches/demo/commentary?since=<head>` using the sequence from the snapshot before the new ball. Look for a new line with `generated: true`. Repeat with a second tab to check both receive the same line. Hide or close all live score tabs. New balls should get factual lines and commentary inference usage should stop after any in-flight request finishes. A crashed API instance may take up to 30 seconds to expire.
+Open the demo in a visible tab, then check `/api/matches/demo/commentary?since=<head>` using the sequence from the snapshot before the new ball. Look for a new line with `generated: true`. Repeat with a second tab to check both receive the same line. Hide or close all live score tabs. New balls should get factual lines and commentary inference usage should stop after any in-flight request finishes. A lost connection stops renewing its ten-second lease, even if the hub has not detected the disconnect.
 
 ### Wicket push notifications
 
@@ -62,7 +62,7 @@ Create separate accounts for a fan and an evaluator admin on the target environm
 
 ### Simulator and bonus walkthrough
 
-- Watch the live page through the end of a game. Confirm the result appears briefly, followed by **Innings 1** of the next game. Check that the score and leaderboard switch to the new game and the delivery sequence continues.
+- Watch the live page through the end of a game. Confirm the result appears briefly, followed by **Innings 1** of the next game. Check that the score resets and settled leaderboard points persist and the delivery sequence continues.
 - With the evaluator admin account, open the profile menu and select **Simulate the demo match**. Click **Add delivery** while another browser watches the match page. Confirm the extra ball appears in the live feed and that a fan account receives `403` from the admin endpoint.
 - Visit **Scorecard** after an innings ends and verify three highlights. Open it while online, then disconnect and reopen the saved scorecard. Check that the live view resumes after reconnect.
 - In a supported browser, try **Use voice** in Ask and confirm the input fills before submission. Enable **Wicket alerts** with production VAPID configured, then wait for a wicket and verify that the browser shows a notification.
@@ -71,6 +71,6 @@ Create separate accounts for a fan and an evaluator admin on the target environm
 
 - For Redis degradation, inspect the notification outbox and room reconciliation logs. Score and ball replay are available from PostgreSQL. Chat submissions may pause until Valkey and moderation recover.
 - If the demo stops advancing, check the core worker, row locks, and the stored schedule. Restarting the worker resumes the saved fixture instead of resetting its cursor.
-- If a result disappears quickly, check the next innings and delivery sequence. The first ball after a result starts a fresh game at the same `/matches/demo` URL. The sequence continues across games. The predictions and leaderboard default to the active game. [Simulator lifecycle](architecture.md#always-live-simulator)
+- If a result disappears quickly, check the next innings and delivery sequence. The first ball after a result starts a fresh game at the same `/matches/demo` URL. The sequence continues across games. The Predictions tab and leaderboard include earlier games. [Simulator lifecycle](architecture.md#always-live-simulator)
 - If Gemini returns `429`, check available per-model quota. Core scoring and replay continue. When every model is unavailable, existing chat stays readable and new messages can be retried after moderation recovers. Use the configured match-data commentary mode to preserve quota during extended demo runs.
 - Use the API readiness endpoint, Render metrics, and service logs to check database health. Exercise a point-in-time restore in staging before launch. Compare the recovered match head with the last published head before resuming writes. Reconcile published deliveries before reusing a cursor, or invalidate the affected timeline if reconstruction is impossible.

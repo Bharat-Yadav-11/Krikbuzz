@@ -47,7 +47,6 @@ Keep Docker running during development. To stop, press `Ctrl+C` in the dev termi
 | `GEMINI_MODEL`, `GEMINI_FALLBACK_MODELS` | Root `.env`, optional | Override the primary and ordered fallback models. Use a comma-separated list. An empty fallback list uses only the primary. |
 | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Root `.env` for the worker | Set both to use Workers AI for ball reactions. Keep the Gemini key for moderation, Ask and summaries. |
 | `CLOUDFLARE_AI_MODEL` | Root `.env`, optional | Defaults to `@cf/ibm-granite/granite-4.0-h-micro`. The short name `granite-4.0-h-micro` also works. |
-| `COMMENTARY_VIEWERS_ONLY` | Root `.env`, optional | Defaults to `true` with Cloudflare. Set `false` to request commentary for every fresh ball even when the match has no viewers. |
 | `GEMINI_BALL_COMMENTARY=false` | Root `.env`, optional | Disables Gemini ball calls. The worker uses Granite if configured, otherwise the delivery description. |
 | `VAPID_SUBJECT`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | Root `.env`, optional | Enable wicket push notifications. The subject is a contact address in `mailto:you@example.com` form. |
 | `API_ORIGIN`, `WS_ORIGIN` | `apps/web/.env.local`, optional | HTTP backend and direct WebSocket addresses for Next.js. |
@@ -73,9 +72,9 @@ New signups require at least ten characters, including an uppercase letter, a lo
 
 ### Cloudflare ball commentary
 
-Follow the [Workers AI REST setup](https://developers.cloudflare.com/workers-ai/get-started/rest-api/) to create a scoped token. Put the account ID and token in the root `.env` and restart the worker. For the public site, add those two values and the model to the Render service running the AI worker. Each delivery has a verified description immediately. When a live score page is visible, the worker asks Granite for a short reaction and shares that line with every viewer. If the model times out, repeats a recent reaction or adds unsupported statistics, the verified description stays in place.
+Follow the [Workers AI REST setup](https://developers.cloudflare.com/workers-ai/get-started/rest-api/) to create a scoped token. Put the account ID and token in the root `.env` and restart the worker. For the public site, add those two values and the model to the Render service running the AI worker. Each delivery has a verified description immediately. While a fan or admin has a visible match tab and for ten seconds after the last one leaves, the worker asks Granite for a short reaction and shares that line with every viewer. If the model times out, repeats a recent reaction or adds unsupported statistics, the verified description stays in place.
 
-To measure quota usage, run `pnpm --filter @krikbuzz/worker... build` and then `pnpm --filter @krikbuzz/worker benchmark:commentary`. This optional benchmark sends 100 simulated deliveries to Cloudflare at the match cadence and spends real inference quota. It prints accepted reactions, timing and metered neurons. Review the sample for humor and accuracy. The daily projection assumes viewers all day and one attempt per ball. [Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)
+To measure quota usage, run `pnpm --filter @krikbuzz/worker... build` and then `pnpm --filter @krikbuzz/worker benchmark:commentary`. This optional benchmark sends 100 simulated deliveries to Cloudflare at the match cadence and spends real inference quota. It prints accepted reactions, timing and metered neurons. Review the sample for humor and accuracy. The daily projection assumes viewers all day and one attempt per ball, excluding timeout retries. [Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)
 
 ## How the simulated match works
 
@@ -101,7 +100,7 @@ For example, if Coastal are **24/1 (3.2)**, a four takes them to **28/1 (3.3)**.
 2. Deccan Strikers bat second. Their target is Coastal’s total plus one. The game ends when Deccan reach the target, lose 10 wickets, or finish 20 overs. Level scores at the end are recorded as **Match tied**.
 3. **Run 2** is the next full game. It begins on the next scheduled delivery, normally about 2.5 seconds after the result while the worker is running. The same teams play, with Deccan batting first. The first batting team alternates on later runs.
 
-The match directory currently has **one demo card**. All these games reuse `/matches/demo`. The scoreboard briefly shows the winner or tie below the score. On the next game’s first delivery, it switches back to **Innings 1** with the new opening score. The game number is tracked internally. Each game gets a fresh leaderboard, and older predictions and points remain stored with their original game. Delivery sequence numbers continue across games so reconnects can replay in order.
+The match directory currently has **one demo card**. All these games reuse `/matches/demo`. The scoreboard briefly shows the winner or tie below the score. On the next game’s first delivery, it switches back to **Innings 1** with the new opening score. The game number is tracked internally. The top ten show cumulative points across every game. Expand a fan to see their settled picks, actual runs and points by game, innings and over. Your Predictions tab also keeps pending and void picks. Delivery sequence numbers continue across games so reconnects can replay in order.
 
 You can read the internal game number and delivery sequence from the current snapshot in PowerShell.
 
@@ -203,7 +202,9 @@ Clients can use the paths below on the API origin. The web app proxies HTTP unde
 | `GET /api/matches/:id/balls?since=<seq>` | Public. Returns `{balls}` in order for every ball after `since` through the head observed at request start. |
 | `/ws?matchId=<id>&since=<seq>` | Public WebSocket. Each data event has `type: "ball"` and an increasing integer `seq`. |
 | `POST /api/matches/:id/predictions` | Bearer. Accepts `{innings,over,bucket}`. |
-| `GET /api/matches/:id/leaderboard` | Public. Returns prediction standings for the current game by default. |
+| `GET /api/matches/:id/leaderboard` | Public. All-time top ten by default. Use `?run=2` for game two. |
+| `GET /api/matches/:id/leaderboard/:userId?offset=0` | Public. Up to 20 settled predictions, newest first. |
+| `GET /api/matches/:id/predictions?scope=all&offset=0` | Bearer. Your predictions across games, 20 per page. |
 | `POST /api/matches/:id/chat` | Bearer. Accepts `{text}` and publishes it after moderation approves. |
 | `POST /api/matches/:id/ask` | Bearer. Accepts `{question}` and returns `{answer}` with score context when available. |
 | `POST /api/matches/:id/simulate` | Admin Bearer. Adds one immediate delivery. |

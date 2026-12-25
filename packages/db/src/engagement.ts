@@ -37,24 +37,26 @@ export function createEngagementStore(db: NodePgDatabase) {
           ? { status: "existing", prediction: winner } as const : { status: "duplicate" } as const;
       });
     },
-    async predictionHistory(matchId: string, userId: string, run: number) {
+    async predictionHistory(matchId: string, userId: string, run?: number, offset = 0, settledOnly = false) {
       return db.select({ run: predictions.run, innings: predictions.innings, over: predictions.over,
-        bucket: predictions.bucket, points: predictions.points, status: overs.status })
+        bucket: predictions.bucket, points: predictions.points, status: overs.status, runs: overs.runs })
         .from(predictions).innerJoin(overs, and(eq(predictions.matchId, overs.matchId), eq(predictions.run, overs.run),
           eq(predictions.innings, overs.innings), eq(predictions.over, overs.number)))
-        .where(and(eq(predictions.matchId, matchId), eq(predictions.userId, userId), eq(predictions.run, run)))
-        .orderBy(asc(predictions.innings), asc(predictions.over));
+        .where(and(eq(predictions.matchId, matchId), eq(predictions.userId, userId),
+          run === undefined ? undefined : eq(predictions.run, run), settledOnly ? isNotNull(predictions.points) : undefined))
+        .orderBy(desc(predictions.run), desc(predictions.innings), desc(predictions.over))
+        .limit(run === undefined ? 21 : 40).offset(offset);
     },
     async leaderboard(matchId: string, run?: number) {
       const [match] = await db.select({ run: matches.currentRun }).from(matches).where(eq(matches.id, matchId));
       if (!match) return undefined;
-      const selectedRun = run ?? match.run;
+      const selectedRun = run ?? null;
       const points = sql<number>`sum(${predictions.points})::int`;
       const exactHits = sql<number>`count(*) filter (where ${predictions.points} = 10)::int`;
       const rows = await db.select({ userId: users.id, name: users.name, points, exactHits }).from(predictions)
         .innerJoin(users, eq(predictions.userId, users.id))
-        .where(and(eq(predictions.matchId, matchId), eq(predictions.run, selectedRun), isNotNull(predictions.points)))
-        .groupBy(users.id, users.name).orderBy(desc(points), desc(exactHits), asc(users.id)).limit(100);
+        .where(and(eq(predictions.matchId, matchId), run === undefined ? undefined : eq(predictions.run, run), isNotNull(predictions.points)))
+        .groupBy(users.id, users.name).orderBy(desc(points), desc(exactHits), asc(users.id)).limit(10);
       const leaderboard: LeaderboardEntry[] = rows.map((entry, index) => ({ rank: index + 1, ...entry }));
       return { run: selectedRun, leaderboard };
     },

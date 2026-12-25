@@ -15,6 +15,7 @@ type Room = {
   ready: Promise<number | undefined>;
   viewers: Set<Viewer>;
   watching: Set<Viewer>;
+  lastPublished: number;
   auxiliary: Set<WebSocket>;
   recent: Frame[];
   head: number;
@@ -50,7 +51,7 @@ export function registerHub(app: FastifyInstance, store: MatchStore, redis: Redi
     const existing = rooms.get(id);
     if (existing) return existing;
     const room: Room = { head: 0, target: 0, advancing: false, recent: [], viewers: new Set(), auxiliary: new Set(),
-      watching: new Set(), ready: store.head(id).then((head) => {
+      watching: new Set(), lastPublished: 0, ready: store.head(id).then((head) => {
         if (head !== undefined) room.head = head;
         return head;
       }) };
@@ -63,21 +64,15 @@ export function registerHub(app: FastifyInstance, store: MatchStore, redis: Redi
   }
 
   // Each hub owns one expiring entry per match so closing a tab cannot clear another hub's audience.
-  function publishPresence(id: string, watching: boolean) {
-    if (redis.status !== "ready") return;
-    const key = audienceKey(namespace, id);
-    if (!watching) {
-      void redis.zrem(key, hubId).catch(() => undefined);
-      return;
-    }
+  function publishPresence(id: string, room: Room, transition: boolean) {
     const now = Date.now();
-    void redis.pipeline().zremrangebyscore(key, "-inf", now).zadd(key, now + 30_000, hubId)
-      .expire(key, 30).exec().catch(() => undefined);
+    if (redis.status !== "ready" || (!transition && now - room.lastPublished < 2_000)) return;
+    room.lastPublished = now;
+    const key = audienceKey(namespace, id);
+    // Only the browser can renew this lease. A frozen tab or lost close frame expires naturally.
+    void redis.pipeline().zremrangebyscore(key, "-inf", now).zadd(key, now + 10_000, hubId)
+      .expire(key, 10).exec().catch(() => undefined);
   }
-
-  const renewPresence = setInterval(() => {
-    for (const [id, room] of rooms) if (room.watching.size) publishPresence(id, true);
-  }, 10_000);
 
   function dispatch(viewer: Viewer, frame: Frame) {
     if (frame.seq <= viewer.last) return;
@@ -237,12 +232,13 @@ export function registerHub(app: FastifyInstance, store: MatchStore, redis: Redi
       } else {
         const viewer: Viewer = { socket: ws, last: since, pending: [] };
         room.viewers.add(viewer);
-        let visible = url.searchParams.get("hidden") !== "1";
+        let visible = false;
         function updatePresence() {
           const wasActive = room.watching.size > 0;
           if (visible && ws.readyState === WebSocket.OPEN && viewer.pending === null) room.watching.add(viewer);
           else room.watching.delete(viewer);
-          if (wasActive !== (room.watching.size > 0)) publishPresence(matchId, !wasActive);
+          const changed = wasActive !== (room.watching.size > 0);
+          if (changed || room.watching.has(viewer)) publishPresence(matchId, room, changed);
         }
         ws.on("message", (data, binary) => {
           if (binary || !Buffer.isBuffer(data) || data.length > 7) return;
@@ -252,6 +248,7 @@ export function registerHub(app: FastifyInstance, store: MatchStore, redis: Redi
           updatePresence();
         });
         ws.once("close", () => {
+          visible = false;
           room.viewers.delete(viewer);
           updatePresence();
           release(matchId, room);
@@ -266,7 +263,6 @@ export function registerHub(app: FastifyInstance, store: MatchStore, redis: Redi
     stopped = true;
     clearInterval(reconcile);
     clearInterval(heartbeat);
-    clearInterval(renewPresence);
     app.server.off("upgrade", upgrade);
     for (const socket of server.clients) socket.terminate();
     server.close();

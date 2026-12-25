@@ -24,7 +24,7 @@ export async function cloudflareAside(config: CloudflareConfig, outcome: string,
   if (Date.now() < availableAt) throw new Error("Cloudflare commentary is cooling down");
   const url = new URL(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(config.accountId)}/ai/run/${config.model}`);
   const response = await fetch(url, {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(2_200),
+    method: "POST", redirect: "error", signal: AbortSignal.timeout(6_000),
     headers: { Authorization: `Bearer ${config.token}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       messages: [{ role: "user", content: `Live T20: ${outcome}. Write a cheeky commentator's joke about ${cue}. Use a complete sentence with a cricket term. 5-9 words. No invented play, names or stats. Line only.` }],

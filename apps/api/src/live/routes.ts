@@ -11,7 +11,7 @@ import { matchIdPattern, parseCursor, replayBalls } from "./replay.js";
 import { toScorecard } from "./scorecard.js";
 
 type Params = { id: string };
-type Query = { since?: string; run?: string };
+type Query = { offset?: string; scope?: string; since?: string; run?: string };
 type Options = { store: MatchStore; fan: EngagementStore; auth: AuthStore; push: PushStore;
   limitChat: (userId: string) => Promise<number>; checkRateLimit: CheckRateLimit };
 
@@ -131,9 +131,26 @@ export const matchRoutes: FastifyPluginAsync<Options> = async (app, { store, fan
     if (!user) return reply;
     const snapshot = await store.snapshot(request.params.id);
     if (!snapshot) return reply.code(404).send({ error: "MATCH_NOT_FOUND" });
+    if (request.query.scope === "all") {
+      const offset = parseCursor(request.query.offset ?? "0");
+      if (offset === undefined || offset > 2_147_483_647) return reply.code(400).send({ error: "INVALID_OFFSET" });
+      const rows = await fan.predictionHistory(request.params.id, user.id, undefined, offset);
+      return { predictions: rows.slice(0, 20), more: rows.length > 20 };
+    }
     const run = request.query.run === undefined ? snapshot.predictionTarget?.run ?? snapshot.score?.run ?? 1 : positive(request.query.run);
     if (!run) return reply.code(400).send({ error: "INVALID_RUN" });
     return { predictions: await fan.predictionHistory(request.params.id, user.id, run) };
+  });
+
+  app.get<{ Params: Params & { userId: string }; Querystring: Query }>("/:id/leaderboard/:userId", async (request, reply) => {
+    const { id, userId } = request.params;
+    const offset = parseCursor(request.query.offset ?? "0");
+    if (offset === undefined || offset > 2_147_483_647) return reply.code(400).send({ error: "INVALID_OFFSET" });
+    if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(userId)) {
+      return reply.code(400).send({ error: "INVALID_USER" });
+    }
+    const rows = await fan.predictionHistory(id, userId, undefined, offset, true);
+    return { predictions: rows.slice(0, 20), more: rows.length > 20 };
   });
 
   app.get<{ Params: Params; Querystring: Query }>("/:id/leaderboard", async (request, reply) => {

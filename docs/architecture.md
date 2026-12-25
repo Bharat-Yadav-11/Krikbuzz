@@ -59,7 +59,7 @@ The Blueprint configures two always-on HTTP and hub replicas, two core worker in
 | `/matches/[id]`                     | Match centre with runs, wickets, overs, run rate, chase target, connection status and recent delivery feed.                |
 | `/matches/[id]?tab=scorecard` | Batting and bowling figures, extras, and three highlights after an innings. The scorecard API accepts an optional historical `run` query. |
 | `/matches/[id]?tab=predictions`     | Eligible over and buckets, submission and lock states, and settlement result.                                              |
-| `/matches/[id]?tab=leaderboard` | Prediction standings for the active simulated game. The leaderboard API can read an earlier run. |
+| `/matches/[id]?tab=leaderboard` | All-time top ten with settled pick history. Pass `?run=N` to filter the leaderboard. |
 | `/matches/[id]?tab=chat`            | Approved room messages, composer, pending moderation and rejection states.                                                 |
 | `/matches/[id]?tab=ask`             | Suggested questions, input and grounded answers with innings and as-of sequence.                                           |
 | `/login`, `/signup` | Sign-in and signup, shared password validation, and safe return navigation. The header profile menu holds sign-out. |
@@ -94,12 +94,12 @@ The pnpm workspace and lockfile bind the apps and packages together. Docker Comp
 | `GET /api/matches/:id/balls?since=<seq>` | Public       | Return `{"balls":[...]}` in ascending order for every ball above `since` through the head observed at request start. Default `since=0`. |
 | `GET /ws?matchId=<id>&since=<seq>`       | Public       | Native WebSocket. Each data frame contains `{"type":"ball","seq":101,...}`. Replay all missed balls before live delivery.                   |
 | `POST /api/matches/:id/predictions`      | Bearer       | Accept `{innings,over,bucket}`. Buckets are `0-5`, `6-10` and `11+`.                                                                  |
-| `GET /api/matches/:id/leaderboard`       | Public       | Return fan scores for the current run with optional archive selection.                                                                        |
+| `GET /api/matches/:id/leaderboard`       | Public       | Rank the top ten across games. An explicit run filters the scores.                                                                        |
 | `POST /api/matches/:id/chat`             | Bearer       | Accept `{text}`. Return `422` for rejected content and `429` for throttling.                                                            |
 | `POST /api/matches/:id/ask`              | Bearer       | Accept `{question}` and return `{answer}`. Optionally add innings and as-of metadata.                                                     |
 | `POST /api/matches/:id/simulate`         | Admin Bearer | Request one immediate delivery through the simulator's normal write path. Support an optional idempotency key.                                |
 
-The API also serves the snapshot, scorecard, current-run prediction history, chat history, commentary, and push subscription endpoints. Session routes include refresh, sign-out, and `/api/auth/me`. Use `/ws/room?matchId=<id>` for chat, commentary, summary, and leaderboard notifications. The main `/ws` stream carries balls. The client merges chat by chat sequence and commentary by delivery sequence, then refreshes visible panels to recover missed room events.
+The API also serves the snapshot, scorecard, paginated all-time and current-run prediction history, chat history, commentary, and push subscription endpoints. Session routes include refresh, sign-out, and `/api/auth/me`. Use `/ws/room?matchId=<id>` for chat, commentary, summary, and leaderboard notifications. The main `/ws` stream carries balls. The client merges chat by chat sequence and commentary by delivery sequence, then refreshes visible panels to recover missed room events.
 
 Validate cursors as safe nonnegative integers. Use `400` for malformed input, `401` for invalid sessions, `403` for insufficient role, `404` for missing matches, `409` for conflicting predictions/stale runs and `503` for temporary dependency problems. Include stable error codes and request IDs. Stream large REST replay responses in the same JSON shape via keyset batches with backpressure. Bound concurrent cold replays and let interrupted clients retry. Keep a separate paged endpoint for opening the UI without downloading the complete history.
 
@@ -121,7 +121,7 @@ Read current roles on protected writes. Provision admin through a private operat
 | `matches`, `match_runs` | Public match ID, current game number, delivery head and due time. Each `(match_id, run)` has a saved fixture state with innings totals, batter positions, and the result. |
 | `overs` | Key `(match_id, run, innings, number)`. Stores actual over runs, open/locked/complete/void status, and the settlement flag. |
 | `deliveries` | Key `(match_id, seq)`. Indexed by game and innings for history. Each event stores players, bat runs, extras, legality, boundary or wicket, and the score immediately after the ball. |
-| `predictions` | Unique `(match_id, run, innings, over, user_id)`. Stores the fan’s bucket and settled points. Standings aggregate completed awards for the selected game. |
+| `predictions` | Unique `(match_id, run, innings, over, user_id)`. Stores the fan’s bucket and settled points. Standings sum all settled awards for the match ID unless the caller selects a game. |
 | `chat_rooms`, `chat_messages` | Room head and approved posts with per-room sequence, author, message, moderation model, and timestamp. Chat uses its own room lock. |
 | `delivery_commentary`, `innings_summaries` | Commentary by `(match_id, seq)` stores its text, generated flag, and model when available. Three published highlights are stored by `(match_id, run, innings)`. |
 | `outbox`, `jobs`, `simulation_audit` | Durable events, leased background work, and audit records of manual deliveries. |
@@ -137,7 +137,7 @@ One append transaction takes a row lock on the match, validates the expected sim
 
 - The seed creates one public match, `demo`. While healthy, the core worker records a delivery about every 2.5 seconds. A restart resumes the persisted match state and due time.
 - A run is a complete T20 game. Run 1 begins with Coastal Kings batting against Deccan Strikers. The first innings ends at 20 overs or 10 wickets. In the second innings, the chase ends at the target, 20 overs, or 10 wickets. Equal scores at the end are a tie. Coastal bat first on odd runs and Deccan on even runs.
-- The result is stored on the last ball and briefly appears below the live score. On the next delivery the simulator increments the run number, starts Innings 1 with fresh totals, and keeps the same URL and increasing sequence. Predictions and standings are scoped by run, and previous games remain available in stored history.
+- The result is stored on the last ball and briefly appears below the live score. On the next delivery the simulator increments the run number, starts Innings 1 with fresh totals, and keeps the same URL and increasing sequence. Predictions lock per run. Standings carry points forward across runs.
 - The admin **Add delivery** action inserts one ball immediately and preserves the next scheduled time. Fastify checks the admin token, and the [database transaction](../packages/db/src/matches.ts) checks the current role again and records the action. Manual and scheduled writes use the same row lock and scorer. An idempotency key lets an admin retry without adding a duplicate ball.
 
 ### Prediction locking and settlement
@@ -167,9 +167,9 @@ If the client saw `100` and the head is now `102`, the hub sends `101` and `102`
 ### Commentary and innings summaries
 
 - Every committed delivery, including extras, queues a shared commentary job. The worker joins a screened AI reaction to the verified outcome. It stores the line with its model and broadcasts the same line through the auxiliary room. Score updates are independent of inference.
-- The main feed socket reports tab visibility. Each hub records a single expiring Redis sorted-set member per match while any of its viewers are visible. It renews every 10 seconds and removes its own member when the last viewer leaves. A crashed hub's entry expires within 30 seconds. Hidden tabs continue receiving scores. Auxiliary chat subscriptions never count twice.
-- Cloudflare commentary defaults to visible viewers only. The worker checks for unexpired members in the same realtime namespace. When nobody is watching or presence is unavailable it saves the factual delivery and completes the job. It skips stale jobs and retries so returning viewers start at the live edge. Set `COMMENTARY_VIEWERS_ONLY=false` for every-ball generation.
-- The worker gives Workers AI 2.2 seconds and screens the aside for length, unsupported statistics and recent repeats. Invalid output, timeouts and provider cooldowns keep the verified delivery description and leave Gemini quota for interactive features. Without Cloudflare credentials, Gemini retains its bounded retries unless `GEMINI_BALL_COMMENTARY=false`.
+- The browser sends visible heartbeats every three seconds on the main feed. Each hub publishes one ten-second Redis lease per match. The last hide or close starts a ten-second grace period. Missing heartbeats expire even if the socket stays connected. Room subscriptions and feed readers without explicit visibility never renew a lease.
+- Before each ball reaction and retry the worker requires an unexpired audience member. Missing presence saves a match call without invoking a model. Granite jobs expire after four delivery intervals. A first request timeout schedules a single retry after 500 ms. An accepted model response upgrades the same delivery and the UI protects it against stale snapshots.
+- The worker gives Workers AI six seconds and screens the aside for length, unsupported statistics and recent repeats. Invalid output, timeouts and provider cooldowns keep the verified delivery description and leave Gemini quota for interactive features. Without Cloudflare credentials, Gemini retains its bounded retries unless `GEMINI_BALL_COMMENTARY=false`.
 - An innings-ending delivery queues a summary job. The worker computes verified candidate highlights, accepts three distinct indices from Gemini, and falls back to three calculated highlights during provider outages. PostgreSQL stores the published text under the match, run, and innings, and the scorecard displays it.
 
 ### Ask the Match

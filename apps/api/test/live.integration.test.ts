@@ -152,20 +152,23 @@ if (databaseUrl && redisUrl) {
       const auxiliary = client(origins[0]!, "/ws/room?matchId=demo");
       sockets.push(first.socket, second.socket, auxiliary.socket);
       await Promise.all([first.ready, second.ready, auxiliary.ready]);
+      expect(await count()).toBe(0);
+      second.socket.send("visible");
       await expect.poll(count).toBe(1);
       first.socket.send("visible");
       await expect.poll(count).toBe(2);
       expect(await redis.ttl(key)).toBeGreaterThan(0);
       second.socket.close();
-      await expect.poll(count).toBe(1);
       first.socket.send("hidden");
-      await expect.poll(count).toBe(0);
+      await expect.poll(count).toBe(2);
+      const expires = await redis.zrange(key, 0, -1, "WITHSCORES");
+      expect(Number(expires[1])).toBeLessThanOrEqual(Date.now() + 10_000);
+      await expect.poll(count, { timeout: 12_000 }).toBe(0);
       first.socket.send("visible");
       await expect.poll(count).toBe(1);
       first.socket.close();
-      await expect.poll(count).toBe(0);
       auxiliary.socket.close();
-    });
+    }, 15_000);
 
     it("locks predictions on first delivery, settles once, gates admin and delivers the feed to 50 clients on two hubs", async () => {
       expect((await sut.inject({ method: "POST", url: `${base}/simulate`, headers: session(fan.token) })).statusCode).toBe(403);
@@ -215,6 +218,13 @@ if (databaseUrl && redisUrl) {
       const rank = (await sut.inject(`${base}/leaderboard`)).json<{ leaderboard: { points: number }[] }>();
       expect(rank.leaderboard).toHaveLength(1);
       expect(rank.leaderboard[0]?.points).toBe(ball.score.runs <= 5 ? 10 : ball.score.runs <= 10 ? 3 : 0);
+      const leader = (await sut.inject(`${base}/leaderboard`)).json().leaderboard[0];
+      const detail = (await sut.inject(`${base}/leaderboard/${leader.userId}`)).json();
+      expect(detail.predictions).toEqual([expect.objectContaining({
+        run: ball.run, innings: 1, over: 1, bucket: "0-5", runs: ball.score.runs, points: leader.points
+      })]);
+      expect(detail.more).toBe(false);
+      expect((await sut.inject(`${base}/leaderboard/invalid`)).statusCode).toBe(400);
     }, 15_000);
 
     it("moderates and fans out chat, limits attempts, and grounds Ask and commentary", async () => {
@@ -245,7 +255,11 @@ if (databaseUrl && redisUrl) {
       const line = await commentaryFor(ball);
       expect(line.text).toBe(`${broadcastCall(ball).lead} The skipper might want a quiet word.`);
       expect(line.model).toBe("test-fallback");
-      await db.jobs.saveComment(job, { seq: ball.seq, text: line.text, generated: true }, line.model);
+      await db.jobs.saveComment(job, { seq: ball.seq, text: "Dot ball.", generated: false }, null, 0);
+      const retry = (await db.jobs.claim("commentary", 20)).find((item) => item.id === job.id);
+      if (!retry) throw new Error("Commentary retry was lost");
+      await db.jobs.saveComment(retry, { seq: ball.seq, text: line.text, generated: true }, line.model);
+      await db.jobs.saveComment(job, { seq: ball.seq, text: "Stale response", generated: false }, null);
       expect((await sut.inject(`${base}/commentary`)).json().comments).toContainEqual({ seq: ball.seq, text: line.text, generated: true });
       expect(await inningsHighlights(snapshot.balls)).toHaveLength(3);
     }, 15_000);
@@ -296,6 +310,40 @@ if (databaseUrl && redisUrl) {
       expect((await sut.inject({ method: "DELETE", url, headers, payload: { endpoint } })).statusCode).toBe(204);
       expect(await db.push.pending("demo", 10_000, new Date(Date.now() + 1_000), 10)).toHaveLength(0);
     });
+
+    it("keeps settled points across game resets and exposes only settled picks", async () => {
+      const before = (await sut.inject(`${base}/leaderboard`)).json().leaderboard[0];
+      for (let i = 0; i < 300; i++) {
+        const step = await db.live.append("demo", { actorId: admin.user.id });
+        if (step.status !== "appended") throw new Error("Unable to progress fixture");
+        if (step.event.run === 2) break;
+      }
+      const snapshot = await db.live.snapshot("demo");
+      const target = snapshot?.predictionTarget;
+      if (!target || target.run !== 2) throw new Error("Expected the next game to be active");
+      const headers = session(fan.token);
+      const saved = await sut.inject({ method: "POST", url: `${base}/predictions`, headers,
+        payload: { innings: target.innings, over: target.over, bucket: "6-10" } });
+      expect(saved.statusCode).toBe(201);
+      const history = await sut.inject({ url: `${base}/predictions?scope=all`, headers });
+      expect(history.json().predictions.map((pick: { run: number }) => pick.run)).toEqual([2, 1]);
+      expect((await sut.inject(`${base}/leaderboard/${before.userId}`)).json().predictions).toHaveLength(1);
+      expect((await sut.inject(`${base}/leaderboard`)).json().leaderboard).toEqual([before]);
+      for (let i = 0; i < 20; i++) {
+        const step = await db.live.append("demo", { actorId: admin.user.id });
+        if (step.status === "appended" && step.event.score.legalBalls >= 12) break;
+      }
+      for (const job of await db.jobs.claim("settle", 100)) {
+        const delivery = await db.engagement.ball(job.matchId, job.seq);
+        if (!delivery) throw new Error("Missing delivery");
+        await db.jobs.settle(job, delivery);
+      }
+      const latest = (await sut.inject(`${base}/leaderboard?run=2`)).json().leaderboard[0];
+      const total = (await sut.inject(`${base}/leaderboard`)).json().leaderboard[0];
+      expect(total.points).toBe(before.points + latest.points);
+      const details = (await sut.inject(`${base}/leaderboard/${before.userId}`)).json().predictions;
+      expect(details.map((row: { points: number }) => row.points)).toEqual([latest.points, before.points]);
+    }, 30_000);
   });
 } else {
   it.skip("requires a fresh MATCH_TEST_DATABASE_URL and AUTH_TEST_REDIS_URL for live integration checks", () => {});

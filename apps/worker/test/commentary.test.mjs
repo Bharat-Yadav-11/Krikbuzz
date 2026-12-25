@@ -45,6 +45,36 @@ test("checks the audience once per ball and shares a verified Granite line acros
   assert.equal(fetch.mock.callCount(), 1);
 });
 
+test("keeps a verified Granite response when the next delivery is already live", async (t) => {
+  const slow = ball(25);
+  t.mock.method(globalThis, "fetch", async (_url, options) => {
+    await new Promise((resolve) => setTimeout(resolve, 2_600));
+    assert.equal(options.signal.aborted, false);
+    return Response.json({ success: true, result: { response: "The skipper could use a quiet moment!" } });
+  });
+  const line = await createCommentator({ zcount: async () => 1 }, "audit")("demo", slow, 1);
+  assert.equal(line.model, model);
+  assert.match(line.text, /skipper/);
+});
+
+test("rechecks viewers before one timeout retry and preserves its model", async (t) => {
+  const delivery = ball(35);
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    if (++calls === 1) throw new DOMException("Timed out", "TimeoutError");
+    return Response.json({ success: true, result: { response: "The bowler deserves a quiet word here!" } });
+  });
+  const comment = createCommentator(viewers, "audit");
+  const initial = await comment("demo", delivery, 1);
+  assert.equal(initial.model, null);
+  assert.equal(initial.retryAfter, 500);
+  const idle = createCommentator({ zcount: async () => 0 }, "audit");
+  assert.equal((await idle("demo", delivery, 2)).model, null);
+  assert.equal(calls, 1);
+  assert.equal((await comment("demo", delivery, 2)).model, model);
+  assert.equal(calls, 2);
+});
+
 test("skips AI with no viewers, unavailable presence, stale work or a reclaimed delivery", async (t) => {
   const fetch = t.mock.method(globalThis, "fetch", async () => { throw new Error("Unexpected inference"); });
   const event = ball();
@@ -55,18 +85,20 @@ test("skips AI with no viewers, unavailable presence, stale work or a reclaimed 
     assert.equal(result.retryAfter, undefined);
   }
   const comment = createCommentator(viewers, "audit");
-  assert.equal((await comment("demo", event, 2)).model, null);
-  assert.equal((await comment("demo", { ...event, recordedAt: new Date(Date.now() - demoIntervalMs).toISOString() }, 1)).model, null);
+  assert.equal((await comment("demo", event, 3)).model, null);
+  assert.equal((await comment("demo", { ...event, recordedAt: new Date(Date.now() - 4 * demoIntervalMs).toISOString() }, 1)).model, null);
   assert.equal(fetch.mock.callCount(), 0);
 });
 
-test("supports every-ball mode, model overrides, and both Cloudflare response formats", async (t) => {
+test("supports viewer-gated commentary, model overrides, and both Cloudflare response formats", async (t) => {
   process.env.COMMENTARY_VIEWERS_ONLY = "false";
   process.env.CLOUDFLARE_AI_MODEL = "@cf/example/alternative";
   const replies = [{ choices: [{ text: "The skipper has plenty to ponder!", finish_reason: "stop" }] },
     { response: "The scoreboard can keep the change." }];
   t.mock.method(globalThis, "fetch", async () => Response.json({ success: true, result: replies.shift() }));
-  const comment = createCommentator({ zcount: async () => 0 }, "audit");
+  const idle = createCommentator({ zcount: async () => 0 }, "audit");
+  assert.equal((await idle("demo", ball(), 1)).model, null);
+  const comment = createCommentator({ zcount: async () => 1 }, "audit");
   for (const seq of [2, 3]) assert.equal((await comment("demo", ball(seq), 1)).model, "@cf/example/alternative");
 });
 

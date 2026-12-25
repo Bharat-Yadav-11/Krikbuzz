@@ -56,7 +56,6 @@ export function useLiveMatch(initial: MatchSnapshot, origin: string) {
       if (!navigator.onLine) { setConnection("Offline"); return; }
       const url = socketUrl(origin, "/ws", id);
       url.searchParams.set("since", String(cursor.current));
-      if (document.hidden) url.searchParams.set("hidden", "1");
       const ws = new WebSocket(url);
       socket = ws;
       ws.onopen = () => {
@@ -92,6 +91,10 @@ export function useLiveMatch(initial: MatchSnapshot, origin: string) {
     function online() { if (timer) clearTimeout(timer); timer = undefined; connect(); }
     window.addEventListener("offline", offline);
     window.addEventListener("online", online);
+    const heartbeat = setInterval(() => { if (!document.hidden) reportVisibility(); }, 3_000);
+    function leave() { if (socket?.readyState === WebSocket.OPEN) socket.send("hidden"); }
+    window.addEventListener("pagehide", leave);
+    window.addEventListener("pageshow", reportVisibility);
     document.addEventListener("visibilitychange", reportVisibility);
     connect();
     return () => {
@@ -101,6 +104,9 @@ export function useLiveMatch(initial: MatchSnapshot, origin: string) {
       socket?.close();
       window.removeEventListener("offline", offline);
       window.removeEventListener("online", online);
+      clearInterval(heartbeat);
+      window.removeEventListener("pagehide", leave);
+      window.removeEventListener("pageshow", reportVisibility);
       document.removeEventListener("visibilitychange", reportVisibility);
     };
   }, [id, origin]);
