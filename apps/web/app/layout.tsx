@@ -22,7 +22,7 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
   return (
     <html lang="en" suppressHydrationWarning>
       <head><script dangerouslySetInnerHTML={{ __html: themeScript }} /></head>
-      <body className="flex min-h-screen flex-col antialiased">
+      <body className="flex min-h-screen flex-col supports-[height:100dvh]:min-h-dvh antialiased">
         <RegisterServiceWorker />
         <a href="#content" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-surface focus:p-3">Skip to content</a>
         <header className="border-b border-divider bg-surface">
@@ -43,10 +43,10 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
             </div>
           </div>
         </header>
-        <main id="content" className="site-shell flex-1 py-5 sm:py-8 lg:py-10">
+        <main id="content" className="site-shell min-w-0 flex-1 py-5 sm:py-8 lg:py-10">
           {children}
         </main>
-        <footer className="border-t border-divider bg-surface">
+        <footer className="mt-auto shrink-0 border-t border-divider bg-surface pb-[env(safe-area-inset-bottom)]">
           <div className="site-shell flex flex-wrap items-center justify-between gap-x-5 gap-y-2 py-5 text-sm text-muted">
             <div>
               <Link href="/" className="font-extrabold text-ink">Krikbuzz Live</Link>

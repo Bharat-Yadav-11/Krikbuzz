@@ -92,12 +92,34 @@ body {
     repeating-linear-gradient(135deg, transparent 0 22px, #ffffff09 23px, transparent 24px 45px);
 }
 
+.score-four { background: light-dark(#dceeff, #183f61); color: light-dark(#074f95, #a1d5ff); }
+.score-six { background: light-dark(#eee5ff, #442d64); color: light-dark(#6731a3, #e1c2ff); }
+.score-wicket { background: light-dark(#ffe2df, #602937); color: light-dark(#ab202c, #ffbdbd); }
+.score-stat {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.9rem;
+  min-height: 1.8rem;
+  padding-inline: .3rem;
+  border-radius: .5rem;
+  font-weight: 850;
+  font-variant-numeric: tabular-nums;
+}
 .panel-table { width: 100%; border-collapse: collapse; font-size: .875rem; }
-.panel-table th { padding: .7rem .65rem; background: var(--color-soft); font-size: .72rem; font-weight: 800; color: var(--color-muted); }
-.panel-table td { padding: .65rem; border-bottom: 1px solid var(--color-divider); }
-.panel-table td:not(:first-child), .panel-table th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+.panel-table th { padding: .55rem clamp(.25rem, 1.6vw, .8rem); background: var(--color-soft); font-size: .72rem; font-weight: 800; color: var(--color-muted); }
+.panel-table td { padding: .5rem clamp(.25rem, 1.6vw, .8rem); border-bottom: 1px solid var(--color-divider); }
+.panel-table :where(td, th):not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+
+.panel-table :is(td, th):first-child { padding-left: .8rem; font-weight: 750; overflow-wrap: anywhere; }
+.panel-table :is(td, th):last-child { padding-right: .8rem; }
+.panel-table tbody tr:last-child td { border-bottom: 0; }
+.panel-table tbody tr:hover { background: var(--color-soft); }
+.panel-table th:nth-child(2), .panel-table td:nth-child(2) { font-weight: 800; }
+.panel-table :is(td, th).metric { width: 15%; text-align: center; }
+.panel-table :is(td, th).metric:last-child { padding-right: clamp(.25rem, 1.6vw, .8rem); }
 
 @media (max-width: 640px) {
+  input:not([type="radio"], [type="checkbox"]), textarea, select { font-size: 1rem; }
   .hero-image { object-position: 67% 39%; }
   .hero-shade {
     background: linear-gradient(90deg, #092e21e8 0%, #092e21b3 48%, #092e212e 100%),

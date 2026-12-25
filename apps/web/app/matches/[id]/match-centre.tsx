@@ -12,10 +12,10 @@ import { AskPanel, ChatPanel, LeaderboardPanel, panelClass, PredictionPanel, Sco
 import { WicketAlerts } from "./wicket-alerts";
 
 const tabs = {
-  live: { label: "Live", Icon: Radio }, scorecard: { label: "Scorecard", Icon: ClipboardList },
-  predictions: { label: "Predictions", Icon: Target }, leaderboard: { label: "Leaderboard", Icon: BarChart3 },
+  live: { label: "Live", Icon: Radio }, scorecard: { label: "Scorecard", compact: "Score", Icon: ClipboardList },
+  predictions: { label: "Predictions", compact: "Predict", Icon: Target }, leaderboard: { label: "Leaderboard", compact: "Ranks", Icon: BarChart3 },
   chat: { label: "Chat", Icon: MessageCircle }, ask: { label: "Ask", Icon: Sparkles }
-} satisfies Record<MatchTab, { label: string; Icon: typeof Radio }>;
+} satisfies Record<MatchTab, { label: string; compact?: string; Icon: typeof Radio }>;
 
 async function read<T>(path: string): Promise<T | undefined> {
   try {
@@ -135,7 +135,7 @@ export function MatchCentre({ initial, socketOrigin, initialTab }: { initial: Ma
 
   const { score, match } = snapshot;
   const updated = snapshot.balls.at(-1)?.recordedAt;
-  return <div className="space-y-5 lg:space-y-6">
+  return <div className="space-y-4 sm:space-y-5 lg:space-y-6">
     <Link className="inline-flex min-h-8 items-center gap-2 text-sm font-bold text-pitch hover:underline" href="/#matches"><ArrowLeft size={16} aria-hidden="true" /> All matches</Link>
     <header className="score-grid overflow-hidden rounded-[1.4rem] text-white">
       <div className="px-5 pt-5 pb-6 sm:px-8 sm:pt-7 sm:pb-8">
@@ -164,12 +164,16 @@ export function MatchCentre({ initial, socketOrigin, initialTab }: { initial: Ma
         <p className="text-xs font-bold text-[#e0ede3]">Run rate <span className="ml-1 text-white tabular-nums">{score.runRate === null ? "—" : score.runRate.toFixed(2)}</span></p>
       </div>}
     </header>
-    <nav aria-label="Match sections" className="surface grid grid-cols-3 gap-1 p-1.5 sm:flex sm:flex-wrap sm:gap-2 sm:p-2">
+    <nav aria-label="Match sections" className="surface grid grid-cols-6 gap-0.5 p-1 sm:gap-1 sm:p-1.5">
       {(Object.keys(tabs) as MatchTab[]).map((key) => {
-        const { label, Icon } = tabs[key];
-        return <button key={key} type="button" aria-pressed={tab === key}
-          className={`flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl px-1 text-xs font-extrabold transition sm:px-4 sm:text-sm ${tab === key ? "bg-mint text-pitch" : "text-muted hover:bg-paper hover:text-pitch"}`}
-          onClick={() => switchTab(key)}><Icon size={17} className="hidden sm:block" aria-hidden="true" />{label}</button>;
+        const item = tabs[key];
+        const { label, Icon } = item;
+        return <button key={key} type="button" aria-label={label} aria-pressed={tab === key}
+          className={`flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-2xl text-[.675rem] font-extrabold transition-colors min-[370px]:text-xs sm:gap-1.5 sm:text-sm lg:min-h-12 lg:flex-row lg:gap-2 ${tab === key ? "bg-pitch text-surface shadow-sm" : "text-muted hover:bg-mint hover:text-pitch"}`}
+          onClick={() => switchTab(key)}>
+            <Icon size={18} strokeWidth={tab === key ? 2.5 : 2} aria-hidden="true" />
+            {"compact" in item ? <><span className="sm:hidden">{item.compact}</span><span className="hidden sm:inline">{label}</span></> : label}
+          </button>;
       })}
     </nav>
     <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.85fr)_minmax(0,1fr)] lg:gap-7">
