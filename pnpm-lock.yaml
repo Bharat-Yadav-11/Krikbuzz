@@ -108,6 +108,9 @@ importers:
       '@krikbuzz/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@krikbuzz/cricket':
+        specifier: workspace:*
+        version: link:../../packages/cricket
       '@krikbuzz/db':
         specifier: workspace:*
         version: link:../../packages/db

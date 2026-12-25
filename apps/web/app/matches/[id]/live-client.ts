@@ -56,9 +56,14 @@ export function useLiveMatch(initial: MatchSnapshot, origin: string) {
       if (!navigator.onLine) { setConnection("Offline"); return; }
       const url = socketUrl(origin, "/ws", id);
       url.searchParams.set("since", String(cursor.current));
+      if (document.hidden) url.searchParams.set("hidden", "1");
       const ws = new WebSocket(url);
       socket = ws;
-      ws.onopen = () => { if (!stopped) setConnection("Live connection"); };
+      ws.onopen = () => {
+        if (stopped) return;
+        setConnection("Live connection");
+        reportVisibility();
+      };
       ws.onmessage = ({ data }) => {
         if (stopped) return;
         let ball: BallEvent;
@@ -80,10 +85,14 @@ export function useLiveMatch(initial: MatchSnapshot, origin: string) {
       };
     }
 
+    function reportVisibility() {
+      if (socket?.readyState === WebSocket.OPEN) socket.send(document.hidden ? "hidden" : "visible");
+    }
     function offline() { setConnection("Offline"); socket?.close(); }
     function online() { if (timer) clearTimeout(timer); timer = undefined; connect(); }
     window.addEventListener("offline", offline);
     window.addEventListener("online", online);
+    document.addEventListener("visibilitychange", reportVisibility);
     connect();
     return () => {
       stopped = true;
@@ -92,6 +101,7 @@ export function useLiveMatch(initial: MatchSnapshot, origin: string) {
       socket?.close();
       window.removeEventListener("offline", offline);
       window.removeEventListener("online", online);
+      document.removeEventListener("visibilitychange", reportVisibility);
     };
   }, [id, origin]);
 

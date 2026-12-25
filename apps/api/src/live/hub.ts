@@ -1,6 +1,7 @@
+import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
-import { ballChannel, roomChannel, type RoomEvent } from "@krikbuzz/contracts";
+import { audienceKey, ballChannel, roomChannel, type RoomEvent } from "@krikbuzz/contracts";
 import type { MatchStore } from "@krikbuzz/db";
 import type { FastifyInstance } from "fastify";
 import type { Redis } from "ioredis";
@@ -13,6 +14,7 @@ type Viewer = { socket: WebSocket; last: number; pending: Frame[] | null };
 type Room = {
   ready: Promise<number | undefined>;
   viewers: Set<Viewer>;
+  watching: Set<Viewer>;
   auxiliary: Set<WebSocket>;
   recent: Frame[];
   head: number;
@@ -33,7 +35,9 @@ function send(socket: WebSocket, json: string, callback?: (error?: Error) => voi
   return true;
 }
 
-export function registerHub(app: FastifyInstance, store: MatchStore, subscriber: Redis, namespace: string, origins: ReadonlySet<string>) {
+export function registerHub(app: FastifyInstance, store: MatchStore, redis: Redis, namespace: string, origins: ReadonlySet<string>) {
+  const subscriber = redis.duplicate({ lazyConnect: true });
+  const hubId = randomUUID();
   const server = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 2_048 });
   const rooms = new Map<string, Room>();
   const alive = new WeakSet<WebSocket>();
@@ -46,7 +50,7 @@ export function registerHub(app: FastifyInstance, store: MatchStore, subscriber:
     const existing = rooms.get(id);
     if (existing) return existing;
     const room: Room = { head: 0, target: 0, advancing: false, recent: [], viewers: new Set(), auxiliary: new Set(),
-      ready: store.head(id).then((head) => {
+      watching: new Set(), ready: store.head(id).then((head) => {
         if (head !== undefined) room.head = head;
         return head;
       }) };
@@ -57,6 +61,23 @@ export function registerHub(app: FastifyInstance, store: MatchStore, subscriber:
   function release(id: string, room: Room) {
     if (!room.viewers.size && !room.auxiliary.size && rooms.get(id) === room) rooms.delete(id);
   }
+
+  // Each hub owns one expiring entry per match so closing a tab cannot clear another hub's audience.
+  function publishPresence(id: string, watching: boolean) {
+    if (redis.status !== "ready") return;
+    const key = audienceKey(namespace, id);
+    if (!watching) {
+      void redis.zrem(key, hubId).catch(() => undefined);
+      return;
+    }
+    const now = Date.now();
+    void redis.pipeline().zremrangebyscore(key, "-inf", now).zadd(key, now + 30_000, hubId)
+      .expire(key, 30).exec().catch(() => undefined);
+  }
+
+  const renewPresence = setInterval(() => {
+    for (const [id, room] of rooms) if (room.watching.size) publishPresence(id, true);
+  }, 10_000);
 
   function dispatch(viewer: Viewer, frame: Frame) {
     if (frame.seq <= viewer.last) return;
@@ -216,8 +237,26 @@ export function registerHub(app: FastifyInstance, store: MatchStore, subscriber:
       } else {
         const viewer: Viewer = { socket: ws, last: since, pending: [] };
         room.viewers.add(viewer);
-        ws.once("close", () => { room.viewers.delete(viewer); release(matchId, room); });
-        void catchUp(ws, matchId, room, viewer).catch(() => ws.close(1013, "Retry delivery replay"));
+        let visible = url.searchParams.get("hidden") !== "1";
+        function updatePresence() {
+          const wasActive = room.watching.size > 0;
+          if (visible && ws.readyState === WebSocket.OPEN && viewer.pending === null) room.watching.add(viewer);
+          else room.watching.delete(viewer);
+          if (wasActive !== (room.watching.size > 0)) publishPresence(matchId, !wasActive);
+        }
+        ws.on("message", (data, binary) => {
+          if (binary || !Buffer.isBuffer(data) || data.length > 7) return;
+          const state = data.toString();
+          if (state !== "visible" && state !== "hidden") return;
+          visible = state === "visible";
+          updatePresence();
+        });
+        ws.once("close", () => {
+          room.viewers.delete(viewer);
+          updatePresence();
+          release(matchId, room);
+        });
+        void catchUp(ws, matchId, room, viewer).then(updatePresence).catch(() => ws.close(1013, "Retry delivery replay"));
       }
     });
   }
@@ -227,6 +266,7 @@ export function registerHub(app: FastifyInstance, store: MatchStore, subscriber:
     stopped = true;
     clearInterval(reconcile);
     clearInterval(heartbeat);
+    clearInterval(renewPresence);
     app.server.off("upgrade", upgrade);
     for (const socket of server.clients) socket.terminate();
     server.close();

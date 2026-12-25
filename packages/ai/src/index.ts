@@ -1,8 +1,10 @@
 import type { BallEvent } from "@krikbuzz/contracts";
+import { cloudflareAside, type CloudflareConfig } from "./cloudflare.js";
 import { GeminiContentBlock, geminiConfigured, generateJson } from "./gemini.js";
 
 export { GeminiUnavailable, geminiConfigured } from "./gemini.js";
 export { askMatch } from "./ask.js";
+export { cloudflareConfig, type CloudflareConfig } from "./cloudflare.js";
 
 export async function moderate(text: string) {
   const instruction = [
@@ -53,8 +55,8 @@ const commentaryAngles = [
 const recentAsides = new Map<string, number>();
 const extraClaims = /\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|hundred|thousand|wickets?|runs?|overs?|scores?|targets?|boundar(?:y|ies)|bowl(?:er|ed|ing)|batt(?:er|ed|ing)|catches?|caught|edges?|fielders?|wins?|won|lost|loses?|tied|record(?:s|ed)?|fastest|slowest)\b/i;
 
-export async function commentaryFor(ball: BallEvent) {
-  const { data, model } = await generateJson([
+async function geminiAside(ball: BallEvent, angle: string) {
+  return generateJson([
     "Write one original, family-friendly aside for a live T20 cricket broadcast.",
     "A separate sentence already states what happened. Give it a bit of character with a joke, metaphor, or reaction that fits the outcome.",
     "Use the suggested angle and avoid the recent asides. Keep it short and sound like a commentator speaking to fans.",
@@ -63,18 +65,34 @@ export async function commentaryFor(ball: BallEvent) {
   ].join(" "), {
     sequence: ball.seq, outcome: deliveryOutcome(ball), batRuns: ball.batRuns,
     boundary: ball.boundary, wicket: ball.wicket, extras: ball.extras,
-    angle: commentaryAngles[ball.seq % commentaryAngles.length],
+    angle,
     recentAsides: [...recentAsides.keys()].slice(-4)
   }, {
     type: "object", required: ["aside"], additionalProperties: false, properties: {
       aside: { type: "string", maxLength: 110 }
     }
   }, 4_000);
+}
+
+function reactionMood(ball: BallEvent) {
+  if (ball.wicket) return "sudden setback";
+  if (Object.values(ball.extras).some(Boolean)) return "surprise bonus";
+  if (ball.boundary === 6) return "huge leap";
+  if (ball.boundary === 4) return "burst of speed";
+  if (!ball.batRuns) return "standstill";
+  return ball.batRuns === 1 ? "tiny gain" : "steady advance";
+}
+
+export async function commentaryFor(ball: BallEvent, cloudflare?: CloudflareConfig) {
+  const { data, model } = cloudflare
+    ? await cloudflareAside(cloudflare, reactionMood(ball), ball.seq)
+    : await geminiAside(ball, commentaryAngles[ball.seq % commentaryAngles.length]!);
   const aside = isObject(data) && typeof data.aside === "string" ? data.aside.trim() : "";
   const key = aside.toLowerCase().replace(/[^\p{L}]+/gu, " ").trim();
   const claims = aside.replace(/\b(?:that|this) one\b/gi, "that");
   if (aside.length < 12 || aside.length > 110 || !/^[\p{L} ’'“”".,!?:;…–—-]+$/u.test(aside) ||
-    extraClaims.test(claims) || [ball.batter, ball.bowler, ball.score.battingTeam, ball.score.bowlingTeam]
+    extraClaims.test(claims) || /\b(?:catch|dismissals?|dismissed|dropped|stumps?|stumped|umpires?|batsm[ae]n|keepers?|lbw|outs?)\b/i.test(claims) ||
+    [ball.batter, ball.bowler, ball.score.battingTeam, ball.score.bowlingTeam]
       .some((name) => aside.toLowerCase().includes(name.toLowerCase())) ||
     (recentAsides.has(key) && recentAsides.get(key) !== ball.seq)) {
     throw new Error("Commentary aside was unsuitable");

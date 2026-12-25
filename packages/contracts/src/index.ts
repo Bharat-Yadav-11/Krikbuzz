@@ -115,6 +115,7 @@ export type RoomEvent =
 
 export const ballChannel = (namespace: string, matchId: string) => `${namespace}:balls:${matchId}`;
 export const roomChannel = (namespace: string, matchId: string) => `${namespace}:room:${matchId}`;
+export const audienceKey = (namespace: string, matchId: string) => `${namespace}:audience:${matchId}`;
 
 export function trustedPushEndpoint(endpoint: string) {
   try {

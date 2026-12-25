@@ -49,7 +49,7 @@ app.register(authRoutes, { prefix: "/api/auth", store: db.auth,
 const namespace = process.env.REALTIME_NAMESPACE ?? "krikbuzz";
 app.register(matchRoutes, { prefix: "/api/matches", store: db.live, fan: db.engagement, auth: db.auth, push: db.push,
   limitChat: chatRateLimit(redis, namespace), checkRateLimit: createRateLimiter(redis) });
-registerHub(app, db.live, redis.duplicate({ lazyConnect: true }), namespace, origins);
+registerHub(app, db.live, redis, namespace, origins);
 
 db.onIdleError((err) => app.log.error({ err }, "Idle database connection failed"));
 app.addHook("onClose", async () => {

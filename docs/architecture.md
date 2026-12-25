@@ -166,8 +166,10 @@ If the client saw `100` and the head is now `102`, the hub sends `101` and `102`
 
 ### Commentary and innings summaries
 
-- Every ball commit queues a commentary job, including extras. The worker calls Gemini outside the database transaction for a short, playful reaction. It screens the reaction for extra statistical claims and recent repeats, then joins it to the verified delivery outcome and publishes it through the auxiliary room. A commentary row records the model used when Gemini contributed.
-- The browser renders a line from the ball data while commentary is pending. The worker saves a match-data line when Gemini is unavailable and can replace it with an AI line if a bounded retry succeeds. Model cooldowns defer retries. `GEMINI_BALL_COMMENTARY=false` saves match-data lines directly.
+- Every committed delivery, including extras, queues a shared commentary job. The worker joins a screened AI reaction to the verified outcome. It stores the line with its model and broadcasts the same line through the auxiliary room. Score updates are independent of inference.
+- The main feed socket reports tab visibility. Each hub records a single expiring Redis sorted-set member per match while any of its viewers are visible. It renews every 10 seconds and removes its own member when the last viewer leaves. A crashed hub's entry expires within 30 seconds. Hidden tabs continue receiving scores. Auxiliary chat subscriptions never count twice.
+- Cloudflare commentary defaults to visible viewers only. The worker checks for unexpired members in the same realtime namespace. When nobody is watching or presence is unavailable it saves the factual delivery and completes the job. It skips stale jobs and retries so returning viewers start at the live edge. Set `COMMENTARY_VIEWERS_ONLY=false` for every-ball generation.
+- The worker gives Workers AI 2.2 seconds and screens the aside for length, unsupported statistics and recent repeats. Invalid output, timeouts and provider cooldowns keep the verified delivery description and leave Gemini quota for interactive features. Without Cloudflare credentials, Gemini retains its bounded retries unless `GEMINI_BALL_COMMENTARY=false`.
 - An innings-ending delivery queues a summary job. The worker computes verified candidate highlights, accepts three distinct indices from Gemini, and falls back to three calculated highlights during provider outages. PostgreSQL stores the published text under the match, run, and innings, and the scorecard displays it.
 
 ### Ask the Match

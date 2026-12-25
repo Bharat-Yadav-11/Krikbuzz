@@ -1,9 +1,10 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { commentaryFor, formatDelivery, geminiConfigured, GeminiUnavailable, inningsHighlights } from "@krikbuzz/ai";
+import { geminiConfigured, inningsHighlights } from "@krikbuzz/ai";
 import { ballChannel, roomChannel, trustedPushEndpoint, type BallEvent } from "@krikbuzz/contracts";
 import { openDatabase, type WorkItem, type WorkKind } from "@krikbuzz/db";
 import { Redis } from "ioredis";
 import webPush from "web-push";
+import { createCommentator } from "./commentary.js";
 
 const mode = process.argv[2] ?? "all";
 if (!["all", "core", "ai"].includes(mode)) throw new Error("Worker mode must be all, core, or ai");
@@ -12,7 +13,6 @@ if (!DATABASE_URL || !REDIS_URL) throw new Error("DATABASE_URL and REDIS_URL are
 if (mode !== "core" && process.env.NODE_ENV === "production" && !geminiConfigured()) {
   throw new Error("GEMINI_API_KEY is required for the production AI worker");
 }
-const generateBallCommentary = geminiConfigured() && process.env.GEMINI_BALL_COMMENTARY !== "false";
 
 const db = openDatabase(DATABASE_URL);
 db.onIdleError(() => console.warn("Worker database connection unavailable"));
@@ -20,10 +20,9 @@ const redis = new Redis(REDIS_URL, { lazyConnect: true, enableOfflineQueue: fals
 const { VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY } = process.env;
 const vapid = VAPID_SUBJECT && VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY
   ? { subject: VAPID_SUBJECT, publicKey: VAPID_PUBLIC_KEY, privateKey: VAPID_PRIVATE_KEY } : undefined;
-if (mode !== "ai") {
-  redis.on("error", () => console.warn("Worker relay connection unavailable"));
-  void redis.connect().catch(() => undefined);
-}
+const comment = mode === "core" ? undefined : createCommentator(redis, REALTIME_NAMESPACE);
+redis.on("error", () => console.warn("Worker Redis connection unavailable"));
+void redis.connect().catch(() => undefined);
 
 const stop = new AbortController();
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => stop.abort());
@@ -75,14 +74,9 @@ async function processJob(job: WorkItem) {
     if (highlights) await db.jobs.saveSummary(job, { run: ball.run, innings: ball.innings, highlights });
     else await db.jobs.fail(job);
   } else {
-    let retryAfter: number | undefined;
-    const generated = generateBallCommentary ? await commentaryFor(ball).catch((error: unknown) => {
-      const jobDelay = Math.min(120_000, 2_000 * 2 ** job.attempts);
-      retryAfter = error instanceof GeminiUnavailable ? Math.max(jobDelay, error.retryAfterMs) : jobDelay;
-      return null;
-    }) : null;
-    await db.jobs.saveComment(job, { seq: ball.seq, text: generated?.text ?? formatDelivery(ball), generated: Boolean(generated) },
-      generated?.model ?? null, retryAfter);
+    if (!comment) throw new Error("The core worker cannot handle commentary");
+    const { text, model, retryAfter } = await comment(job.matchId, ball, job.attempts);
+    await db.jobs.saveComment(job, { seq: ball.seq, text, generated: Boolean(model) }, model, retryAfter);
   }
 }
 

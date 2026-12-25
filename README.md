@@ -43,9 +43,12 @@ Keep Docker running during development. To stop, press `Ctrl+C` in the dev termi
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Root `.env` | Docker’s local PostgreSQL setup. |
 | `DATABASE_URL`, `REDIS_URL` | Root `.env` | PostgreSQL and Valkey connections. Keep the local database URL aligned with the Docker settings. |
 | `HOST`, `PORT`, `WEB_ORIGINS`, `REALTIME_NAMESPACE` | Root `.env` | API bind address, allowed browser origins, and Pub/Sub namespace. The template works for the default local ports. |
-| `GEMINI_API_KEY` | Root `.env` | Enables live Gemini requests for moderation, commentary, innings summaries, and model-assisted Ask. |
+| `GEMINI_API_KEY` | Root `.env` | Enables moderation, innings summaries, model-assisted Ask, and Gemini commentary when Cloudflare is unconfigured. |
 | `GEMINI_MODEL`, `GEMINI_FALLBACK_MODELS` | Root `.env`, optional | Override the primary and ordered fallback models. Use a comma-separated list. An empty fallback list uses only the primary. |
-| `GEMINI_BALL_COMMENTARY=false` | Root `.env`, optional | Uses match-data commentary on every ball and reserves Gemini quota for chat, summaries, and Ask. |
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Root `.env` for the worker | Set both to use Workers AI for ball reactions. Keep the Gemini key for moderation, Ask and summaries. |
+| `CLOUDFLARE_AI_MODEL` | Root `.env`, optional | Defaults to `@cf/ibm-granite/granite-4.0-h-micro`. The short name `granite-4.0-h-micro` also works. |
+| `COMMENTARY_VIEWERS_ONLY` | Root `.env`, optional | Defaults to `true` with Cloudflare. Set `false` to request commentary for every fresh ball even when the match has no viewers. |
+| `GEMINI_BALL_COMMENTARY=false` | Root `.env`, optional | Disables Gemini ball calls. The worker uses Granite if configured, otherwise the delivery description. |
 | `VAPID_SUBJECT`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | Root `.env`, optional | Enable wicket push notifications. The subject is a contact address in `mailto:you@example.com` form. |
 | `API_ORIGIN`, `WS_ORIGIN` | `apps/web/.env.local`, optional | HTTP backend and direct WebSocket addresses for Next.js. |
 
@@ -67,6 +70,12 @@ pnpm.cmd auth:role admin admin@example.test
 ```
 
 New signups require at least ten characters, including an uppercase letter, a lowercase letter, a number, and a special character. The browser checklist appears when the password field gains focus. The API applies the same rules and saves an Argon2id password hash in PostgreSQL. Existing accounts keep their passwords. For new signups, use a compliant password in place of `password123` from the original [signup example](goal.md#42-authentication).
+
+### Cloudflare ball commentary
+
+Follow the [Workers AI REST setup](https://developers.cloudflare.com/workers-ai/get-started/rest-api/) to create a scoped token. Put the account ID and token in the root `.env` and restart the worker. For the public site, add those two values and the model to the Render service running the AI worker. Each delivery has a verified description immediately. When a live score page is visible, the worker asks Granite for a short reaction and shares that line with every viewer. If the model times out, repeats a recent reaction or adds unsupported statistics, the verified description stays in place.
+
+To measure quota usage, run `pnpm --filter @krikbuzz/worker... build` and then `pnpm --filter @krikbuzz/worker benchmark:commentary`. This optional benchmark sends 100 simulated deliveries to Cloudflare at the match cadence and spends real inference quota. It prints accepted reactions, timing and metered neurons. Review the sample for humor and accuracy. The daily projection assumes viewers all day and one attempt per ball. [Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)
 
 ## How the simulated match works
 
@@ -145,7 +154,7 @@ Chat and predictions currently have no automatic expiry. Valkey carries live eve
 | Scoreboard and replay | Implemented. Open the demo in two tabs. Disconnect one tab for a few deliveries, then reconnect. |
 | Next-over predictions | Implemented. Pick `0-5`, `6-10`, or `11+` before the over starts. A submission locks on the first ball. Settled predictions earn 10 points for an exact range, 3 for an adjacent range, and 0 otherwise. |
 | Fan chat | Implemented. Guests can read. Signed-in fans can submit five attempts per ten seconds. Gemini approval is required for posts, with `422` for a rejected message and a retryable `503` during moderation outages. |
-| AI commentary and Ask | Implemented. Enable Gemini to use generated commentary and help interpret Ask questions. Common statistics are calculated from stored match data. |
+| AI commentary and Ask | Cloudflare or Gemini writes reactions. Gemini selects scorecard evidence for Ask. Common statistics are calculated from stored match data. |
 | G1 · Two WebSocket hubs | Implemented and tested locally with 50 clients across two API instances. Render is configured for two API replicas. Hosted latency remains a release check. |
 | G2 · Three innings highlights | Implemented. Open **Scorecard** after an innings ends. Gemini selects from verified facts, with a match-data summary available during provider outages. |
 | Bonus · Wicket notifications | Implemented and opt-in. Configure VAPID, sign in, and enable **Wicket alerts** in a supported browser. Actual delivery needs a push smoke test on the target deployment. |
@@ -171,9 +180,9 @@ pnpm.cmd --filter @krikbuzz/worker exec web-push generate-vapid-keys
 
 ### At runtime
 
-| Feature | What Gemini does | What the app keeps |
+| Feature | How the app uses AI | What the app keeps |
 | --- | --- | --- |
-| Ball commentary | Writes a short, playful reaction to the delivery. The app states the outcome from stored ball data and screens the reaction for extra claims and recent repeats. | `delivery_commentary` records the line, whether Gemini contributed, and the model used when present. |
+| Ball commentary | Cloudflare Granite or Gemini writes a playful reaction. The app states the outcome from stored ball data and screens the reaction for extra claims and recent repeats. | `delivery_commentary` records the line, whether AI contributed, and the model used when present. |
 | Innings summaries | Selects three highlights from facts calculated from the innings. | `innings_summaries` holds the published highlights for that innings. |
 | Ask | Selects evidence for the question from verified scorecard facts retrieved for both innings. The server narrows the evidence by team or player and renders the selected facts. | The answer includes the delivery sequence used for the snapshot and the innings when the evidence belongs to just one. |
 | Chat moderation | Checks the submitted message against the chat policy and returns a structured approval or rejection. | Approved posts record the moderation model. |

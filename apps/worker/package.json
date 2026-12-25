@@ -6,6 +6,8 @@
     "dev": "node --env-file-if-exists=../../.env --watch --import tsx src/worker.ts",
     "build": "tsc",
     "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test test/commentary.test.mjs",
+    "benchmark:commentary": "node --env-file-if-exists=../../.env scripts/benchmark-commentary.mjs",
     "start": "node dist/worker.js",
     "start:core": "node dist/worker.js core",
     "start:ai": "node dist/worker.js ai"
@@ -13,6 +15,7 @@
   "dependencies": {
     "@krikbuzz/ai": "workspace:*",
     "@krikbuzz/contracts": "workspace:*",
+    "@krikbuzz/cricket": "workspace:*",
     "@krikbuzz/db": "workspace:*",
     "ioredis": "6.2.0",
     "web-push": "^3.6.7"

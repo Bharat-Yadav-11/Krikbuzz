@@ -36,6 +36,14 @@ Once you know the public Vercel origin, add it to the Render API’s `WEB_ORIGIN
 
 Set `GEMINI_MODEL` and `GEMINI_FALLBACK_MODELS` on the API and AI worker to override the order documented in the [README](../README.md#ai-usage-log). Verify that all configured models are available to your Gemini project. Each process skips throttled models while they cool down. The worker stores match-data commentary during outages and defers AI retries until a model is eligible. [Gemini rate limits](https://aistudio.google.com/docs/rate-limits)
 
+### Cloudflare ball commentary
+
+In Render, open **Environment** on the service that runs the AI worker. For a combined API and worker deployment, use that single web service. Set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` from [Workers AI REST setup](https://developers.cloudflare.com/workers-ai/get-started/rest-api/). Set `CLOUDFLARE_AI_MODEL=@cf/ibm-granite/granite-4.0-h-micro` or leave the model unset for that default. Store these in the backend environment only. Keep `GEMINI_API_KEY` for moderation, Ask and highlights.
+
+Deploy the backend and the web app together so visibility changes reach the API. Cloudflare takes precedence for ball reactions, even with `GEMINI_BALL_COMMENTARY=false`. The default viewer check uses the shared Redis namespace. For a strict every-ball evaluation set `COMMENTARY_VIEWERS_ONLY=false` and budget for idle deliveries too.
+
+Open the demo in a visible tab, then check `/api/matches/demo/commentary?since=<head>` using the sequence from the snapshot before the new ball. Look for a new line with `generated: true`. Repeat with a second tab to check both receive the same line. Hide or close all live score tabs. New balls should get factual lines and commentary inference usage should stop after any in-flight request finishes. A crashed API instance may take up to 30 seconds to expire.
+
 ### Wicket push notifications
 
 Generate a VAPID key pair as described in the [README](../README.md#feature-status). Set the same `VAPID_PUBLIC_KEY` on the Render API and AI worker. Set `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` on the AI worker. Use a monitored contact address in `mailto:you@example.com` form for the subject. Verify delivery on the HTTPS site with a signed-in account, a supported browser, and notification permission. Keep the key pair stable for existing subscriptions.

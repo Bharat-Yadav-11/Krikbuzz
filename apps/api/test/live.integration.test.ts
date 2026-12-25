@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 import { commentaryFor, deliveryOutcome, inningsHighlights } from "@krikbuzz/ai";
+import { audienceKey } from "@krikbuzz/contracts";
 import { ballChannel, roomChannel, type AuthResponse, type BallEvent, type MatchSnapshot, type RoomEvent } from "@krikbuzz/contracts";
 import { openDatabase } from "@krikbuzz/db";
 import { Redis } from "ioredis";
@@ -123,7 +124,7 @@ if (databaseUrl && redisUrl) {
         app.register(authRoutes, { prefix: "/api/auth", store: db.auth, checkRateLimit: async () => 0, origins: new Set<string>(), secureCookies: false });
         app.register(matchRoutes, { prefix: "/api/matches", store: db.live, fan: db.engagement, auth: db.auth, push: db.push,
           limitChat: chatRateLimit(redis, namespace), checkRateLimit: async () => 0 });
-        registerHub(app, db.live, redis.duplicate({ lazyConnect: true }), namespace, new Set());
+        registerHub(app, db.live, redis, namespace, new Set());
         origins.push(await app.listen({ host: "127.0.0.1", port: 0 }));
       }
       fan = await register();
@@ -141,6 +142,29 @@ if (databaseUrl && redisUrl) {
       redis.disconnect();
       await db.close();
       providerKeys.forEach((key, index) => { if (priorEnv[index] === undefined) delete process.env[key]; else process.env[key] = priorEnv[index]; });
+    });
+
+    it("tracks visible feed viewers independently on each hub and ignores auxiliary sockets", async () => {
+      const key = audienceKey(namespace, "demo");
+      const count = () => redis.zcount(key, `(${Date.now()}`, "+inf");
+      const first = client(origins[0]!, "/ws?matchId=demo&since=0&hidden=1");
+      const second = client(origins[1]!, "/ws?matchId=demo&since=0");
+      const auxiliary = client(origins[0]!, "/ws/room?matchId=demo");
+      sockets.push(first.socket, second.socket, auxiliary.socket);
+      await Promise.all([first.ready, second.ready, auxiliary.ready]);
+      await expect.poll(count).toBe(1);
+      first.socket.send("visible");
+      await expect.poll(count).toBe(2);
+      expect(await redis.ttl(key)).toBeGreaterThan(0);
+      second.socket.close();
+      await expect.poll(count).toBe(1);
+      first.socket.send("hidden");
+      await expect.poll(count).toBe(0);
+      first.socket.send("visible");
+      await expect.poll(count).toBe(1);
+      first.socket.close();
+      await expect.poll(count).toBe(0);
+      auxiliary.socket.close();
     });
 
     it("locks predictions on first delivery, settles once, gates admin and delivers the feed to 50 clients on two hubs", async () => {
