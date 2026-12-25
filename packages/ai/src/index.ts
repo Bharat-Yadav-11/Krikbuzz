@@ -18,7 +18,7 @@ export async function moderate(text: string) {
   try {
     const { data: verdict, model } = await generateJson(instruction, { message: text }, {
       type: "object", required: ["rejected"], additionalProperties: false, properties: { rejected: { type: "boolean" } }
-    }, 3_000);
+    }, 6_000);
     if (!isObject(verdict) || typeof verdict.rejected !== "boolean" || Object.keys(verdict).length !== 1) {
       throw new Error("Invalid moderation verdict");
     }
@@ -43,12 +43,18 @@ const inventedPlay = /\b(?:catch(?:es)?|caught|edges?|nicks?|dismissals?|dismiss
 const cricketWords = /\b(?:cricket|pitch|ball|bat|batters?|bowlers?|field(?:ers?|ing)?|strike|striker|crease|scoreboard|scorebook|scorer|pressure|chase|stumps?|bails?|rope|free hit|partnership|partner|captain|skipper|pavilion|stands|dugout|crowd|umpire|pads?|non.striker|outfield|batting|bowling|innings|extra[s]?|dots?|t20|teammates?|team)\b/i;
 
 function fitsPlay(remark: string, ball: BallEvent) {
+  // Reject fragments and incompatible claims even when the model mentions cricket.
+  if (/\b(?:why did|looks like|pulse slows|dances?|poetry|song|rhythm|stroke ?play|shots?|strike play)\b/i.test(remark)) return false;
+  if (/\b(?:leg[ -]byes?|pads?)\b/i.test(remark) && !ball.extras.legByes) return false;
+  if (/\b(?:sixes|sixer|clears? the rope)\b/i.test(remark) && ball.boundary !== 6) return false;
+  if (/\b(?:fours|along the ground)\b/i.test(remark) && ball.boundary !== 4) return false;
+  if (/\b(?:singles?|changes? ends|rotat(?:e|es|ing) the strike)\b/i.test(remark) && ball.batRuns !== 1) return false;
   if (!cricketWords.test(remark) || inventedPlay.test(remark)) return false;
   if (/\b(?:office|toaster|samosa|mango|wifi|toasting|pizza|rickshaw|battery|traffic|soda|popcorn|commuter|school|queue|calculator|kettle|coffee|taxi|printer|shopping|homework|metaphor|commentator|stats|folks|magic|thrilling|masterclass)\b/i.test(remark)) return false;
   const words = remark.split(/\s+/u).length;
   if (words < 4 || words > 12) return false;
   if (/\b(?:umpires?|blame|controversy|stroke play|symphony|gym|explain(?:ing)?|dismissed|out|final over)\b/i.test(remark)) return false;
-  if (/\b(?:leg byes?|byes?|extras?)\b/i.test(remark) && !Object.values(ball.extras).some(Boolean)) return false;
+  if (/\b(?:byes?|extras?)\b/i.test(remark) && !Object.values(ball.extras).some(Boolean)) return false;
   if (/\b(?:stumps?|bails?|wickets?|bowled|pavilion)\b/i.test(remark) && !ball.wicket) return false;
   if (/\b(?:rope|boundar(?:y|ies)|sixes|fours)\b/i.test(remark) && !ball.boundary) return false;
   if (/\b(?:dots?|dot ball)\b/i.test(remark) && (ball.wicket || ball.batRuns || Object.values(ball.extras).some(Boolean))) return false;

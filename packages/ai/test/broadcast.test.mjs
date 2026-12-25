@@ -69,8 +69,10 @@ test("keeps the delivery but rests a recently used scripted joke", () => {
 
 test("rejects umpire accusations and invented shots on leg byes", async (t) => {
   const config = cloudflareConfig({ CLOUDFLARE_ACCOUNT_ID: "test", CLOUDFLARE_API_TOKEN: "test" });
-  const lines = ["Looks like the umpire has some explaining to do!", "Batter showing serious stroke play today!"];
+  const lines = ["The scoreboard pauses, cricket’s pulse slows.", "The ball dances past the fielders!",
+    "The batter clears the rope again!", "The batter rotates the strike easily!",
+    "Looks like the umpire has some explaining to do!", "Batter showing serious stroke play today!"];
   t.mock.method(globalThis, "fetch", async () => Response.json({ success: true, result: { response: lines.shift() } }));
   const bye = ball(14, 0, { extras: { noBalls: 0, wides: 0, byes: 0, legByes: 1 } });
-  for (let i = 0; i < 2; i++) await assert.rejects(commentaryFor(bye, config), /unsuitable/);
+  while (lines.length) await assert.rejects(commentaryFor(bye, config), /unsuitable/);
 });

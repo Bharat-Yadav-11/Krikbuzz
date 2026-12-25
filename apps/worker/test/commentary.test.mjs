@@ -5,7 +5,7 @@ import { audienceKey } from "@krikbuzz/contracts";
 import { demoIntervalMs, newFixture, playDelivery } from "@krikbuzz/cricket";
 import { createCommentator } from "../src/commentary.ts";
 
-const keys = ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_AI_MODEL",
+const keys = ["COMMENTARY_EVERY_BALL", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_AI_MODEL",
   "COMMENTARY_VIEWERS_ONLY", "GEMINI_API_KEY", "GEMINI_BALL_COMMENTARY", "GEMINI_API_ORIGIN"];
 const saved = keys.map((key) => process.env[key]);
 const model = "@cf/ibm-granite/granite-4.0-h-micro";
@@ -71,6 +71,16 @@ test("a timeout does not spend a second Granite request on the same ball", async
     assert.equal(result.retryAfter, undefined);
   }
   assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("runs AI for an unwatched delivery only in explicit every-ball evaluation mode", async (t) => {
+  process.env.COMMENTARY_EVERY_BALL = "true";
+  const idle = { zcount: async () => 0 };
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    success: true, result: { response: "The skipper is earning that armband!" }
+  }));
+  const reaction = await createCommentator(idle, "audit")("demo", ball(44), 1);
+  assert.equal(reaction.model, model);
 });
 
 test("skips AI with no viewers, unavailable presence, stale work or a reclaimed delivery", async (t) => {

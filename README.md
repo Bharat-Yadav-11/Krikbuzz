@@ -48,6 +48,7 @@ Keep Docker running during development. To stop, press `Ctrl+C` in the dev termi
 | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Root `.env` for the worker | Set both to use Workers AI for ball reactions. Keep the Gemini key for moderation, Ask and summaries. |
 | `CLOUDFLARE_AI_MODEL` | Root `.env`, optional | Defaults to `@cf/ibm-granite/granite-4.0-h-micro`. The short name `granite-4.0-h-micro` also works. |
 | `GEMINI_BALL_COMMENTARY=false` | Root `.env`, optional | Disables Gemini ball calls. The worker uses Granite if configured, otherwise the delivery description. |
+| `COMMENTARY_EVERY_BALL` | AI worker, optional | Set `true` to request AI commentary on every fresh ball during a full evaluation. It spends quota even while idle. The default waits for viewers. |
 | `VAPID_SUBJECT`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | Root `.env`, optional | Enable wicket push notifications. The subject is a contact address in `mailto:you@example.com` form. |
 | `API_ORIGIN`, `WS_ORIGIN` | `apps/web/.env.local`, optional | HTTP backend and direct WebSocket addresses for Next.js. |
 
