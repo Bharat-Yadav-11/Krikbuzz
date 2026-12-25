@@ -9,8 +9,8 @@ export function createCommentator(redis: Pick<Redis, "zcount">, namespace: strin
   const viewersOnly = process.env.COMMENTARY_VIEWERS_ONLY === "true" ||
     (Boolean(cloudflare) && process.env.COMMENTARY_VIEWERS_ONLY !== "false");
 
-  return async function comment(matchId: string, ball: BallEvent, attempts: number) {
-    const fallback = { text: formatDelivery(ball), model: null, retryAfter: undefined };
+  return async function comment(matchId: string, ball: BallEvent, attempts: number, previous: readonly BallEvent[] = []) {
+    const fallback = { text: formatDelivery(ball, previous), model: null, retryAfter: undefined };
     if (!enabled) return fallback;
     if (cloudflare && (attempts > 1 || Date.now() - Date.parse(ball.recordedAt) >= demoIntervalMs)) return fallback;
     if (viewersOnly) {
@@ -18,7 +18,7 @@ export function createCommentator(redis: Pick<Redis, "zcount">, namespace: strin
       if (!active) return fallback;
     }
     try {
-      return { ...await commentaryFor(ball, cloudflare), retryAfter: undefined };
+      return { ...await commentaryFor(ball, cloudflare, previous), retryAfter: undefined };
     } catch (error) {
       if (cloudflare) return fallback;
       const delay = Math.min(120_000, 2_000 * 2 ** attempts);

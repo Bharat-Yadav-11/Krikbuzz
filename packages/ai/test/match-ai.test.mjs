@@ -102,7 +102,7 @@ test("falls back to exact figures when Gemini supplies an invalid evidence ID or
 test("uses distinct AI reactions while keeping the same verified delivery outcome", async (t) => {
   const ball = { score: second, batter: "Asha Rao", bowler: "Kavya Iyer", seq: 90, batRuns: 4, boundary: 4, wicket: false,
     extras: { wides: 0, noBalls: 0, byes: 0, legByes: 0 } };
-  const asides = ["Like a commuter hitting every green light.", "That had the zip of a freshly opened soda."];
+  const asides = ["That rope is earning its keep today!", "The bowler might fancy a quieter afternoon."];
   mockGemini(t, ({ sequence }) => ({ aside: asides[sequence - 90] }));
   const firstLine = await commentaryFor(ball);
   const secondLine = await commentaryFor({ ...ball, seq: 91 });

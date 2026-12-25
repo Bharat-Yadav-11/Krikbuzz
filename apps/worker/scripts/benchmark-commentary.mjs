@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { cloudflareConfig, commentaryFor, formatDelivery } from "@krikbuzz/ai";
+import { broadcastCall, cloudflareConfig, commentaryFor, formatDelivery } from "@krikbuzz/ai";
 import { demoIntervalMs, newFixture, playDelivery } from "@krikbuzz/cricket";
 
 const config = cloudflareConfig();
@@ -11,19 +11,22 @@ const times = [];
 const lines = new Set();
 let fixture = newFixture(1);
 let onTime = 0;
+const history = [];
 for (let seq = 1; seq <= samples; seq++) {
   const { event, next } = playDelivery(fixture, seq, new Date());
   fixture = next;
   const start = performance.now();
   try {
-    const { text } = await commentaryFor(event, { ...config, onUsage: (cost) => costs.push(cost) });
+    const { text } = await commentaryFor(event, { ...config, onUsage: (cost) => costs.push(cost) }, history);
     if (performance.now() - start < demoIntervalMs) onTime++;
-    lines.add(text.slice(formatDelivery(event).length).trim().toLowerCase());
+    lines.add(text.slice(broadcastCall(event, history).lead.length).trim().toLowerCase());
     console.log(seq, text);
   } catch (error) {
-    console.log(seq, "Fallback", error instanceof Error ? error.name : "Unknown");
+    console.log(seq, "Fallback", formatDelivery(event, history), error instanceof Error ? error.name : "Unknown");
   }
   const duration = performance.now() - start;
+  history.push(event);
+  if (history.length > 7) history.shift();
   times.push(duration);
   if (seq < samples) await sleep(Math.max(0, demoIntervalMs - duration));
 }

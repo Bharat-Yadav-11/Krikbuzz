@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
-import { cloudflareConfig, formatDelivery } from "@krikbuzz/ai";
+import { broadcastCall, cloudflareConfig, formatDelivery } from "@krikbuzz/ai";
 import { audienceKey } from "@krikbuzz/contracts";
 import { demoIntervalMs, newFixture, playDelivery } from "@krikbuzz/cricket";
 import { createCommentator } from "../src/commentary.ts";
@@ -32,7 +32,7 @@ test("checks the audience once per ball and shares a verified Granite line acros
     assert.equal(messages[0].role, "user");
     assert.equal(max_tokens, 20);
     return Response.json({ success: true, result: {
-      choices: [{ message: { content: '"Somewhere, a calculator is asking for tea!"' }, finish_reason: "stop" }]
+      choices: [{ message: { content: '"The bowler might fancy a quieter spell!"' }, finish_reason: "stop" }]
     } });
   });
   const zcount = t.mock.fn(async () => 50);
@@ -40,7 +40,7 @@ test("checks the audience once per ball and shares a verified Granite line acros
   const event = ball();
   const result = await comment("demo", event, 1);
   assert.equal(result.model, model);
-  assert.equal(result.text, `${formatDelivery(event)} Somewhere, a calculator is asking for tea!`);
+  assert.equal(result.text, `${broadcastCall(event).lead} The bowler might fancy a quieter spell!`);
   assert.equal(zcount.mock.calls[0].arguments[0], audienceKey("audit", "demo"));
   assert.equal(fetch.mock.callCount(), 1);
 });
@@ -63,8 +63,8 @@ test("skips AI with no viewers, unavailable presence, stale work or a reclaimed 
 test("supports every-ball mode, model overrides, and both Cloudflare response formats", async (t) => {
   process.env.COMMENTARY_VIEWERS_ONLY = "false";
   process.env.CLOUDFLARE_AI_MODEL = "@cf/example/alternative";
-  const replies = [{ choices: [{ text: "Like a kettle about to whistle!", finish_reason: "stop" }] },
-    { response: "Even the scoreboard needs a coffee." }];
+  const replies = [{ choices: [{ text: "The skipper has plenty to ponder!", finish_reason: "stop" }] },
+    { response: "The scoreboard can keep the change." }];
   t.mock.method(globalThis, "fetch", async () => Response.json({ success: true, result: replies.shift() }));
   const comment = createCommentator({ zcount: async () => 0 }, "audit");
   for (const seq of [2, 3]) assert.equal((await comment("demo", ball(seq), 1)).model, "@cf/example/alternative");
@@ -72,10 +72,10 @@ test("supports every-ball mode, model overrides, and both Cloudflare response fo
 
 test("falls back without spending Gemini quota for blank, incomplete, repeated or invented reactions", async (t) => {
   const choices = [
-    { text: "That kettle finally has a day off!", finish_reason: "stop" },
+    { text: "Give the captain a moment to think!", finish_reason: "stop" },
     { text: " ", finish_reason: "stop" },
     { text: "What a time for a", finish_reason: "length" },
-    { text: "That kettle finally has a day off!", finish_reason: "stop" },
+    { text: "Give the captain a moment to think!", finish_reason: "stop" },
     { text: "Quite the clutch catch, wouldn't you say?", finish_reason: "stop" },
     { text: "Classy dismissal, maintaining the rhythm.", finish_reason: "stop" },
     { text: "That makes it 500 runs.", finish_reason: "stop" }

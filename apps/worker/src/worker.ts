@@ -59,8 +59,11 @@ async function relay() {
 }
 
 async function processJob(job: WorkItem) {
-  const ball = await db.engagement.ball(job.matchId, job.seq);
-  if (!ball) {
+  // Read up to a full over plus the preceding ball, bounded by the delivery being called.
+  const recent = job.kind === "commentary"
+    ? await db.live.balls(job.matchId, Math.max(0, job.seq - 8), job.seq, 8) : [];
+  const ball = job.kind === "commentary" ? recent.pop() : await db.engagement.ball(job.matchId, job.seq);
+  if (!ball || ball.seq !== job.seq) {
     await db.jobs.fail(job);
     return;
   }
@@ -75,7 +78,7 @@ async function processJob(job: WorkItem) {
     else await db.jobs.fail(job);
   } else {
     if (!comment) throw new Error("The core worker cannot handle commentary");
-    const { text, model, retryAfter } = await comment(job.matchId, ball, job.attempts);
+    const { text, model, retryAfter } = await comment(job.matchId, ball, job.attempts, recent);
     await db.jobs.saveComment(job, { seq: ball.seq, text, generated: Boolean(model) }, model, retryAfter);
   }
 }

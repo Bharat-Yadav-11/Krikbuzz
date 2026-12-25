@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
-import { commentaryFor, deliveryOutcome, inningsHighlights } from "@krikbuzz/ai";
+import { broadcastCall, commentaryFor, inningsHighlights } from "@krikbuzz/ai";
 import { audienceKey } from "@krikbuzz/contracts";
 import { ballChannel, roomChannel, type AuthResponse, type BallEvent, type MatchSnapshot, type RoomEvent } from "@krikbuzz/contracts";
 import { openDatabase } from "@krikbuzz/db";
@@ -74,7 +74,7 @@ if (databaseUrl && redisUrl) {
         }
       }
       const { question, evidence } = JSON.parse(body.contents[0].parts[0].text);
-      const plan = properties.aside ? { aside: "Like a commuter hitting every green light." }
+      const plan = properties.aside ? { aside: "The skipper might want a quiet word." }
         : properties.indices ? { indices: [0, 1, 2] }
           : { factIds: question?.includes("runs") ? evidence.filter((fact: { stat: string }) => fact.stat === "team-runs").map((fact: { id: number }) => fact.id) : [],
             style: "direct" };
@@ -243,7 +243,7 @@ if (databaseUrl && redisUrl) {
       const ball = await db.engagement.ball(job.matchId, job.seq);
       if (!ball) throw new Error("Delivery was not persisted");
       const line = await commentaryFor(ball);
-      expect(line.text).toBe(`${deliveryOutcome(ball)}. Like a commuter hitting every green light.`);
+      expect(line.text).toBe(`${broadcastCall(ball).lead} The skipper might want a quiet word.`);
       expect(line.model).toBe("test-fallback");
       await db.jobs.saveComment(job, { seq: ball.seq, text: line.text, generated: true }, line.model);
       expect((await sut.inject(`${base}/commentary`)).json().comments).toContainEqual({ seq: ball.seq, text: line.text, generated: true });

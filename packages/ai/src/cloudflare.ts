@@ -20,22 +20,14 @@ type CloudflareReply = {
     choices?: { finish_reason?: string; text?: string; message?: { content?: string } }[] };
 };
 
-const topics = [
-  "tea break", "taxi meter", "last samosa", "office printer", "traffic jam", "fireworks", "sleepy alarm clock",
-  "shopping cart", "office lift", "popcorn", "monsoon", "slow Wi-Fi", "group chat", "alarm bell", "office lunch",
-  "rickshaw", "pizza delivery", "bus queue", "school bell", "wedding dance", "movie trailer", "mango season",
-  "street market", "phone battery", "toaster", "board game", "Friday meeting", "pressure cooker", "train journey"
-];
-
-export async function cloudflareAside(config: CloudflareConfig, mood: string, seq: number) {
+export async function cloudflareAside(config: CloudflareConfig, outcome: string, cue: string) {
   if (Date.now() < availableAt) throw new Error("Cloudflare commentary is cooling down");
-  const topic = topics[seq % topics.length];
   const url = new URL(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(config.accountId)}/ai/run/${config.model}`);
   const response = await fetch(url, {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(2_200),
     headers: { Authorization: `Bearer ${config.token}`, "Content-Type": "application/json" },
     body: JSON.stringify({
-      messages: [{ role: "user", content: `Express a ${mood} with a funny ${topic} metaphor. Just the metaphor, 5-8 words. No names or stats.` }],
+      messages: [{ role: "user", content: `Live T20: ${outcome}. Write a cheeky commentator's joke about ${cue}. Use a complete sentence with a cricket term. 5-9 words. No invented play, names or stats. Line only.` }],
       max_tokens: 20
     })
   });
@@ -57,6 +49,6 @@ export async function cloudflareAside(config: CloudflareConfig, mood: string, se
   const text = [choice?.message?.content, choice?.text, result?.response]
     .find((value) => typeof value === "string" && value.trim());
   let aside = text?.replace(/["“”]/gu, "").trim();
-  if (aside?.toLowerCase().startsWith(`${mood}:`)) aside = aside.slice(mood.length + 1).trim();
+  if (aside?.toLowerCase().startsWith(`${outcome}:`)) aside = aside.slice(outcome.length + 1).trim();
   return { data: { aside }, model: config.model };
 }

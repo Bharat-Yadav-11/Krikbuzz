@@ -17,7 +17,7 @@ export function MatchBadge({ status }: { status: MatchStatus }) {
 
 export function BallChip({ ball }: { ball: BallEvent }) {
   const runs = ball.batRuns + ball.extras.byes + ball.extras.legByes;
-  const caption = ball.wicket ? "Wicket" : ball.extras.wides ? "Wide" : ball.extras.noBalls ? "No-ball" : ball.boundary ? `${ball.boundary} runs, boundary` : `${runs} runs`;
+  const caption = ball.wicket ? "Wicket" : ball.extras.wides ? "Wide" : ball.extras.noBalls ? "No-ball" : ball.boundary ? `${ball.boundary} runs, boundary` : runs === 1 ? "1 run" : `${runs} runs`;
   const name = ball.wicket ? "W" : ball.extras.wides ? "Wd" : ball.extras.noBalls ? "Nb" : String(runs);
   const tone = ball.wicket ? "bg-danger-bg text-danger" : ball.boundary ? "bg-mint text-pitch" : "bg-paper text-muted";
   return <span title={caption} className={`inline-grid size-8 shrink-0 place-items-center rounded-full text-xs font-extrabold tabular-nums ${tone}`}><span aria-hidden="true">{name}</span><span className="sr-only">{caption}</span></span>;
