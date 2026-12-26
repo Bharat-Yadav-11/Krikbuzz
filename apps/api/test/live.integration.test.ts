@@ -264,7 +264,22 @@ if (databaseUrl && redisUrl) {
       expect(await inningsHighlights(snapshot.balls)).toHaveLength(3);
     }, 15_000);
 
+    it("rejects profanity before persistence even if the classifier would approve it", async () => {
+      const user = await register();
+      const history = (await sut.inject(`${base}/chat`)).json();
+      const request = { method: "POST" as const, url: `${base}/chat`, headers: session(user.token) };
+      const stored = await db.engagement.chat("demo");
+      for (const text of ["Fuck", "fucking match", "wtf", "W.T.F.", "F**K"]) {
+        const response = await sut.inject({ ...request, payload: { text } });
+        expect(response.statusCode).toBe(422);
+        expect(response.json().error).toBe("MESSAGE_REJECTED");
+      }
+      expect(await db.engagement.chat("demo")).toEqual(stored);
+      expect((await sut.inject(`${base}/chat`)).json()).toEqual(history);
+    });
+
     it("keeps chat unpublished when Gemini blocks or cannot classify it", async () => {
+      const beforeChecks = await db.engagement.chat("demo");
       const user = await register();
       const request = { method: "POST" as const, url: `${base}/chat`, headers: session(user.token) };
       const history = (await sut.inject(`${base}/chat`)).json();
@@ -279,6 +294,7 @@ if (databaseUrl && redisUrl) {
         expect(response.json()).toEqual({ error: "MODERATION_UNAVAILABLE" });
       }
       expect((await sut.inject(`${base}/chat`)).json()).toEqual(history);
+      expect(await db.engagement.chat("demo")).toEqual(beforeChecks);
       const snapshot = (await sut.inject(`${base}/snapshot`)).json<MatchSnapshot>();
       const ask = { method: "POST" as const, url: `${base}/ask`, headers: session(user.token) };
       const answer = await sut.inject({ ...ask, payload: { question: "What is the current score?" } });

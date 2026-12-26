@@ -1,10 +1,10 @@
 "use client";
 
 import type { ChatMessage, InningsSummary, LeaderboardEntry, PredictionBucket, PredictionTarget, Scoreboard } from "@krikbuzz/contracts";
-import { predictionBuckets } from "@krikbuzz/contracts";
+import { containsProfanity, predictionBuckets } from "@krikbuzz/contracts";
 import { ChevronRight, Mic, SendHorizontal, Sparkles, Trophy, MessageCircle, Target, Check } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { fanRequest, getSessionUser, subscribeToSession } from "../../_auth/client";
 
 export const panelClass = "surface min-w-0 p-4 sm:p-6";
@@ -16,13 +16,15 @@ function showError(error: unknown) { return error instanceof Error ? error.messa
 
 async function post(path: string, body: object, extraHeaders?: Record<string, string>) {
   const response = await fanRequest(path, { method: "POST", headers: { "Content-Type": "application/json", ...extraHeaders }, body: JSON.stringify(body) });
+  if (path.endsWith("/chat") && response.status === 503) {
+    throw new Error("Message checks are temporarily unavailable. Nothing was posted. Please try again shortly.");
+  }
   const payload = await response.json();
   if (!response.ok) {
     const detail: Record<string, string> = {
       PREDICTION_LOCKED: "This over has already started or is no longer open.",
       ALREADY_PREDICTED: "You’ve already picked a bucket for this over.",
-      MESSAGE_REJECTED: "That message didn’t pass moderation.",
-      MODERATION_UNAVAILABLE: "Chat moderation is temporarily unavailable. Try again shortly.",
+      MESSAGE_REJECTED: "Please remove abusive language or profanity before sending.",
       RATE_LIMITED: "Too many requests. Wait a few seconds and try again."
     };
     throw new Error(detail[payload.error] ?? "This action couldn’t be completed. Try again shortly.");
@@ -157,6 +159,7 @@ export function LeaderboardPanel({ base, rankings }: { base: string; rankings: L
 }
 
 export function ChatPanel({ base, messages, onMessage }: { base: string; messages: ChatMessage[]; onMessage: (message: ChatMessage) => void }) {
+  const draftKey = useRef<string | null>(null);
   const [text, setText] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -164,13 +167,21 @@ export function ChatPanel({ base, messages, onMessage }: { base: string; message
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending || !text.trim()) return;
+    if (containsProfanity(text)) {
+      setError("Please remove abusive language or profanity before sending.");
+      return;
+    }
     setPending(true); setError("");
     try {
-      const { message } = await post(`${base}/chat`, { text }, { "Idempotency-Key": crypto.randomUUID() });
+      draftKey.current ??= crypto.randomUUID();
+      const { message } = await post(`${base}/chat`, { text }, { "Idempotency-Key": draftKey.current });
+      draftKey.current = null;
       onMessage(message);
       setText("");
-    } catch (problem) { setError(showError(problem)); }
-    finally { setPending(false); }
+    } catch (problem) {
+      const disconnected = problem instanceof TypeError || (problem instanceof Error && problem.name === "TimeoutError");
+      setError(disconnected ? "Couldn’t confirm delivery. Check your connection and try again shortly." : showError(problem));
+    } finally { setPending(false); }
   }
 
   return <section className={panelClass}>
@@ -181,7 +192,7 @@ export function ChatPanel({ base, messages, onMessage }: { base: string; message
     <form onSubmit={submit} className="mt-4 space-y-3">
       <label htmlFor="chat-message" className="block text-sm font-medium">Your message</label>
       <div className="flex gap-2"><input id="chat-message" placeholder="Share a reaction…" maxLength={400} className={`${inputClass} min-w-0 flex-1`}
-        value={text} onChange={(event) => setText(event.target.value)} disabled={pending} required />
+        value={text} onChange={(event) => { draftKey.current = null; setText(event.target.value); setError(""); }} disabled={pending} required />
         <button className={buttonClass} disabled={pending || !text.trim()}>{pending ? "Checking…" : <>Send <SendHorizontal size={15} aria-hidden="true" /></>}</button></div>
       <ActionError message={error} base={base} tab="chat" />
     </form>

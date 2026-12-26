@@ -1,6 +1,6 @@
 import { Readable } from "node:stream";
 import { askMatch, moderate } from "@krikbuzz/ai";
-import { predictionBuckets, trustedPushEndpoint, type PredictionBucket } from "@krikbuzz/contracts";
+import { containsProfanity, predictionBuckets, trustedPushEndpoint, type PredictionBucket } from "@krikbuzz/contracts";
 import { demoTeams } from "@krikbuzz/cricket";
 import type { AuthStore, EngagementStore, MatchStore, PushStore } from "@krikbuzz/db";
 import type { FastifyPluginAsync, FastifyReply } from "fastify";
@@ -165,7 +165,8 @@ export const matchRoutes: FastifyPluginAsync<Options> = async (app, { store, fan
     const since = request.query.since === undefined ? undefined : parseCursor(request.query.since);
     if (request.query.since !== undefined && since === undefined) return reply.code(400).send({ error: "INVALID_CURSOR" });
     if (await store.head(request.params.id) === undefined) return reply.code(404).send({ error: "MATCH_NOT_FOUND" });
-    return { messages: await fan.chat(request.params.id, since) };
+    const messages = await fan.chat(request.params.id, since);
+    return { messages: messages.filter((message) => !containsProfanity(message.text)) };
   });
 
   app.post<{ Params: Params; Body: { text: string } }>("/:id/chat", { bodyLimit: 4_096, schema: inputSchema("text", 400) }, async (request, reply) => {
@@ -176,6 +177,7 @@ export const matchRoutes: FastifyPluginAsync<Options> = async (app, { store, fan
     if (!text) return reply.code(400).send({ error: "INVALID_REQUEST" });
     const cooldown = await limitChat(user.id);
     if (cooldown) return rateLimited(reply, cooldown);
+    if (containsProfanity(text)) return reply.code(422).send({ error: "MESSAGE_REJECTED" });
     if (moderationRequests >= 20 || Date.now() < moderationPause) return reply.code(503).send({ error: "MODERATION_UNAVAILABLE" });
     moderationRequests++;
     try {

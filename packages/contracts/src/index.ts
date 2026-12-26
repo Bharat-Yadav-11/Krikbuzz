@@ -104,6 +104,18 @@ export type MatchSnapshot = {
 };
 
 export type LeaderboardEntry = { rank: number; userId: string; name: string; points: number; exactHits: number };
+// Reject common slurs, masked spellings and abusive abbreviations before using model quota.
+const profanity = /^(?:(?:mother)?f+u+c+k+(?:ing*|e[dr]s?|s|off|you|up|boy)?|w+t+f+|stfu|s+h+i+t+(?:ty|s|ting)?|bullshit|bitch(?:es)?|assholes?|bastards?|cunts?|dickheads?)$/;
+const hinglishAbuse = /^(?:b+h*e+n+c+h+o+d+|b+h*o+s+d+(?:i|k|ike)|m+a+d+a+r+c+h+o+d+|ch[uo]tiy[ae]+|gandu|bc|bkl)$/;
+const maskedProfanity = /(?:^|[^\p{L}\d])(?:f[\W_]*u[\W_]*c?[\W_]*k+(?:[\W_]*ing)?|f[*#]+c?k(?:ing)?|f[*#]{2,4}(?:ing)?|w[\W_]*t[\W_]*f+|s[\W_]*h[\W_]*i?[\W_]*t+)(?![\p{L}\d])/u;
+
+export function containsProfanity(text: string) {
+  const normalized = text.normalize("NFKD").toLowerCase().replace(/[\p{M}\p{Cf}]/gu, "")
+    .replace(/0/g, "o").replace(/1/g, "i").replace(/3/g, "e").replace(/4|@/g, "a").replace(/5|\$/g, "s").replace(/7/g, "t");
+  return maskedProfanity.test(normalized) ||
+    normalized.split(/[^\p{L}\d]+/u).some((word) => profanity.test(word) || hinglishAbuse.test(word));
+}
+
 export type ChatMessage = { seq: number; name: string; text: string; sentAt: string };
 export type MatchComment = { seq: number; text: string; generated: boolean };
 export type InningsSummary = { run: number; innings: number; highlights: string[] };

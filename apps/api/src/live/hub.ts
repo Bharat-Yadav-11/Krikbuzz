@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
-import { audienceKey, ballChannel, roomChannel, type RoomEvent } from "@krikbuzz/contracts";
+import { containsProfanity, audienceKey, ballChannel, roomChannel, type RoomEvent } from "@krikbuzz/contracts";
 import type { MatchStore } from "@krikbuzz/db";
 import type { FastifyInstance } from "fastify";
 import type { Redis } from "ioredis";
@@ -154,6 +154,7 @@ export function registerHub(app: FastifyInstance, store: MatchStore, redis: Redi
     if (!room) return;
     try {
       const packet = JSON.parse(message) as { type: "ball"; seq: number } | RoomEvent;
+      if (packet.type === "chat" && containsProfanity(packet.message.text)) return;
       if (balls && packet.type === "ball" && Number.isSafeInteger(packet.seq)) void advance(id, room, packet.seq);
       else if (!balls && packet.type !== "ball") for (const socket of room.auxiliary) send(socket, message);
     } catch {
