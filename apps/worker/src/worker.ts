@@ -90,6 +90,7 @@ async function pushWicket(job: WorkItem, ball: BallEvent) {
   const payload = JSON.stringify({ matchId: job.matchId, seq: ball.seq, body });
   const results = await Promise.allSettled(batch.map(async (subscription) => {
     if (!trustedPushEndpoint(subscription.endpoint)) { await db.push.removeExpired(subscription.id); return; }
+    if (!await db.push.isActive(subscription.id)) return;
     try {
       await webPush.sendNotification({ endpoint: subscription.endpoint, keys: { p256dh: subscription.p256dh, auth: subscription.auth } },
         payload, { vapidDetails: vapid, TTL: 60, timeout: 3_000 });

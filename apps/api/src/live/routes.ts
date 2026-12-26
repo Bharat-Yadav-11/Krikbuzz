@@ -249,10 +249,18 @@ export const matchRoutes: FastifyPluginAsync<Options> = async (app, { store, fan
     return stored ? reply.code(204).send() : reply.code(409).send({ error: "PUSH_SUBSCRIPTION_IN_USE" });
   });
 
+  app.post<{ Params: Params; Body: { endpoint: string } }>("/:id/push/status", { bodyLimit: 4_096, schema: inputSchema("endpoint", 2_000) }, async (request, reply) => {
+    const user = await authorize(auth, request, reply);
+    if (!user) return reply;
+    const enabled = await push.subscribed(request.params.id, user.id, request.body.endpoint);
+    return reply.header("Cache-Control", "private, no-store").send({ enabled });
+  });
+
   app.delete<{ Params: Params; Body: { endpoint: string } }>("/:id/push", { bodyLimit: 4_096, schema: inputSchema("endpoint", 2_000) }, async (request, reply) => {
     const user = await authorize(auth, request, reply);
     if (!user) return reply;
-    await push.unsubscribe(request.params.id, user.id, request.body.endpoint);
+    const unused = await push.unsubscribe(request.params.id, user.id, request.body.endpoint);
+    if (unused) reply.header("X-Push-Endpoint-Idle", "1");
     return reply.code(204).send();
   });
 };

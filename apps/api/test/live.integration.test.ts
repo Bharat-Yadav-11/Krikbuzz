@@ -319,11 +319,26 @@ if (databaseUrl && redisUrl) {
       const keys = { p256dh: "A".repeat(87), auth: "A".repeat(22) };
       const url = `${base}/push`;
       const endpoint = `https://fcm.googleapis.com/fcm/send/test-${randomUUID()}`;
+      const status = (token: string) => sut.inject({ method: "POST", url: url + "/status", headers: session(token), payload: { endpoint } });
+      expect((await status(fan.token)).json()).toEqual({ enabled: false });
       expect((await sut.inject({ method: "POST", url, headers, payload: { endpoint: "http://localhost", keys } })).statusCode).toBe(400);
       expect((await sut.inject({ method: "POST", url, headers, payload: { endpoint, keys } })).statusCode).toBe(204);
+      expect((await status(fan.token)).json()).toEqual({ enabled: true });
+      expect((await status(admin.token)).json()).toEqual({ enabled: false });
+      expect((await sut.inject({ method: "POST", url: url + "/status", payload: { endpoint } })).statusCode).toBe(401);
+      expect((await sut.inject({ method: "DELETE", url, headers: session(admin.token), payload: { endpoint } })).headers["x-push-endpoint-idle"]).toBeUndefined();
+      expect((await status(fan.token)).json()).toEqual({ enabled: true });
       const pending = await db.push.pending("demo", 10_000, new Date(Date.now() + 1_000), 10);
       expect(pending.some((record) => record.endpoint === endpoint)).toBe(true);
-      expect((await sut.inject({ method: "DELETE", url, headers, payload: { endpoint } })).statusCode).toBe(204);
+      const record = pending.find((item) => item.endpoint === endpoint)!;
+      expect(await db.push.isActive(record.id)).toBe(true);
+      await db.push.acknowledge(record.id, 99);
+      const removed = await sut.inject({ method: "DELETE", url, headers, payload: { endpoint } });
+      expect(removed.statusCode).toBe(204);
+      expect(removed.headers["x-push-endpoint-idle"]).toBe("1");
+      expect((await status(fan.token)).json()).toEqual({ enabled: false });
+      expect(await db.push.isActive(record.id)).toBe(false);
+      await db.push.acknowledge(record.id, 100);
       expect(await db.push.pending("demo", 10_000, new Date(Date.now() + 1_000), 10)).toHaveLength(0);
     });
 

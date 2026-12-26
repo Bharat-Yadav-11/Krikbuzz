@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
-import { fanRequest, loadAccount } from "../../_auth/client";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { BellOff, BellRing, Check } from "lucide-react";
+import { fanRequest, getSessionUser, subscribeToSession } from "../../_auth/client";
 
 function publicKeyBytes(value: string) {
   const base64 = value.replaceAll("-", "+").replaceAll("_", "/").padEnd(Math.ceil(value.length / 4) * 4, "=");
@@ -9,48 +10,118 @@ function publicKeyBytes(value: string) {
 }
 
 export function WicketAlerts({ base }: { base: string }) {
+  const user = useSyncExternalStore(subscribeToSession, getSessionUser, () => null);
+  const [enabled, setEnabled] = useState<boolean | null | "unknown">(null);
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState("");
+  const [error, setError] = useState("");
+  const matchId = base.split("/").at(-1)!;
+  const endpointPath = `${base}/push`;
 
-  async function update(enabled: boolean) {
-    if (busy) return;
-    if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
-      setStatus("Wicket alerts are unavailable in this browser."); return;
+  useEffect(() => {
+    let cancelled = false;
+    let checking = false;
+    async function check() {
+      if (busy || checking) return;
+      checking = true;
+      try {
+        let active = false;
+        if (user && supported() && Notification.permission === "granted") {
+          const registration = await navigator.serviceWorker.getRegistration();
+          const subscription = await registration?.pushManager.getSubscription();
+          if (subscription) {
+            const response = await fanRequest(endpointPath + "/status", json("POST", { endpoint: subscription.endpoint }));
+            if (!response.ok) throw new Error("Status unavailable");
+            active = (await response.json()).enabled === true;
+          }
+        }
+        if (!cancelled) setEnabled(active);
+      } catch {
+        if (!cancelled) setEnabled("unknown");
+      } finally { checking = false; }
     }
+    function refresh() { if (!document.hidden) void check(); }
+    void check();
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [endpointPath, user?.id, busy]);
+
+  async function update(next: boolean) {
+    if (busy || enabled === next) return;
+    setError("");
+    if (!user) { setError("Sign in to manage wicket alerts."); return; }
+    if (!supported()) { setError("Wicket alerts are unavailable in this browser."); return; }
     setBusy(true);
     try {
-      if (!await loadAccount()) { setStatus("Sign in to manage wicket alerts."); return; }
+      if (next && Notification.permission !== "granted" && await Notification.requestPermission() !== "granted") {
+        setError("Allow notifications in your browser settings, then try again."); return;
+      }
       const registration = await navigator.serviceWorker.getRegistration();
-      if (!registration?.active) { setStatus("Reload the page to finish setting up wicket alerts."); return; }
+      if (!registration?.active) throw new Error("Reload the page to finish setting up alerts.");
       const existing = await registration.pushManager.getSubscription();
-      if (!enabled) {
-        if (existing) {
-          const response = await fanRequest(`${base}/push`, { method: "DELETE", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ endpoint: existing.endpoint }) });
-          if (!response.ok) throw new Error("Wicket alerts couldn’t be turned off.");
-          await existing.unsubscribe();
+      if (next) {
+        const config = await fetch(endpointPath, { cache: "no-store", signal: AbortSignal.timeout(8_000) });
+        if (!config.ok) throw new Error("Wicket alerts are temporarily unavailable.");
+        const { publicKey } = await config.json() as { publicKey: string };
+        const subscription = existing ?? await registration.pushManager.subscribe({
+          userVisibleOnly: true, applicationServerKey: publicKeyBytes(publicKey)
+        });
+        const { endpoint, keys } = subscription.toJSON();
+        const response = await fanRequest(endpointPath, json("POST", { endpoint, keys }));
+        if (response.status === 409) throw new Error("Another account uses this browser’s alerts. Turn them off there first.");
+        if (!response.ok) throw new Error("Couldn’t enable wicket alerts. Please try again.");
+      } else if (existing) {
+        const response = await fanRequest(endpointPath, json("DELETE", { endpoint: existing.endpoint }));
+        if (!response.ok) throw new Error("Couldn’t turn off alerts. Please try again.");
+        if (response.headers.get("X-Push-Endpoint-Idle") === "1") await existing.unsubscribe().catch(() => false);
+        const notifications = await registration.getNotifications?.().catch(() => []) ?? [];
+        for (const notification of notifications) {
+          if (notification.data?.matchId === matchId) notification.close();
         }
-        setStatus("Wicket alerts are off.");
-        return;
       }
-      const configuration = await fetch(`${base}/push`, { cache: "no-store" });
-      if (!configuration.ok) throw new Error("Wicket alerts aren’t available for this deployment.");
-      if (await Notification.requestPermission() !== "granted") {
-        setStatus("Allow notifications in your browser to receive wicket alerts."); return;
-      }
-      const { publicKey } = await configuration.json() as { publicKey: string };
-      const subscription = existing ?? await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: publicKeyBytes(publicKey) });
-      const { endpoint, keys } = subscription.toJSON();
-      const response = await fanRequest(`${base}/push`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint, keys }) });
-      if (!response.ok) throw new Error("Wicket alerts couldn’t be enabled.");
-      setStatus("Wicket alerts are on for this match.");
-    } catch (problem) { setStatus(problem instanceof Error ? problem.message : "Wicket alerts are unavailable."); }
-    finally { setBusy(false); }
+      await rememberOptOut(matchId, next).catch(() => undefined);
+      setEnabled(next);
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : "Couldn’t change alerts. Try again shortly.");
+    } finally { setBusy(false); }
   }
 
-  return <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-muted">
-    <button type="button" className="action-secondary" disabled={busy} onClick={() => void update(true)}>Enable alerts</button>
-    <button type="button" className="min-h-11 font-bold text-pitch hover:underline disabled:opacity-60" disabled={busy} onClick={() => void update(false)}>Turn off</button>
-    {status && <p role="status" className="w-full text-sm">{status}</p>}
+  const active = enabled === true;
+  return <div className="mt-3 space-y-3">
+    <p role="status" className={`flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-bold ${active ? "bg-mint text-pitch" : "bg-paper text-muted"}`}>
+      {active ? <BellRing size={16} aria-hidden="true" /> : <BellOff size={16} aria-hidden="true" />}
+      {enabled === null ? "Checking wicket alerts…" : enabled === "unknown" ? "Alert status unavailable. Check your connection." : active ? "Wicket alerts are on for this match." : "Wicket alerts are off for this match."}
+    </p>
+    <div className="grid grid-cols-2 gap-2" role="group" aria-label="Wicket alerts for this match">
+      {[true, false].map((next) => {
+        const selected = enabled === next;
+        return <button key={String(next)} type="button" aria-pressed={selected} disabled={busy || selected}
+          className={`inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border px-2 text-sm font-extrabold ${selected ? "border-pitch bg-pitch text-surface" : "border-divider bg-surface text-pitch hover:bg-mint"}`}
+          onClick={() => void update(next)}>
+          {selected && <Check size={15} aria-hidden="true" />}
+          {next ? (selected ? "Turned on" : "Turn on") : (selected ? "Turned off" : "Turn off")}
+        </button>;
+      })}
+    </div>
+    {error && <p role="alert" className="text-sm text-danger">{error}</p>}
   </div>;
+}
+
+function supported() {
+  return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+}
+
+function json(method: "POST" | "DELETE", body: object) {
+  return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+}
+
+async function rememberOptOut(matchId: string, on: boolean) {
+  const cache = await caches.open("krikbuzz-muted-matches");
+  const key = "/matches/" + matchId;
+  if (on) await cache.delete(key);
+  else await cache.put(key, new Response("off"));
 }

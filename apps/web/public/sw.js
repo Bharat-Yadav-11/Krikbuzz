@@ -43,9 +43,14 @@ self.addEventListener("push", (event) => {
   try {
     const { matchId, seq, body } = event.data.json();
     if (typeof matchId !== "string" || !/^[\w-]{1,80}$/.test(matchId) || !Number.isSafeInteger(seq) || typeof body !== "string") return;
-    event.waitUntil(self.registration.showNotification("Wicket · Krikbuzz Live", {
-      body, tag: `${matchId}:${seq}`, icon: "/krikbuzz-192.png", data: { matchId }
-    }));
+    event.waitUntil((async () => {
+      const muted = await caches.open("krikbuzz-muted-matches")
+        .then((cache) => cache.match("/matches/" + matchId)).catch(() => null);
+      if (muted) return;
+      await self.registration.showNotification("Wicket · Krikbuzz Live", {
+        body, tag: `${matchId}:${seq}`, icon: "/krikbuzz-192.png", data: { matchId }
+      });
+    })());
   } catch { return; }
 });
 

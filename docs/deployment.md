@@ -48,6 +48,8 @@ Open the demo in a visible tab, then check `/api/matches/demo/commentary?since=<
 
 Generate a VAPID key pair as described in the [README](../README.md#feature-status). Set the same `VAPID_PUBLIC_KEY` on the Render API and AI worker. Set `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` on the AI worker. Use a monitored contact address in `mailto:you@example.com` form for the subject. Verify delivery on the HTTPS site with a signed-in account, a supported browser, and notification permission. Keep the key pair stable for existing subscriptions.
 
+Confirm **Turned on** survives a refresh in a signed-in match tab. Switch to **Turned off**, refresh and verify the next wicket stays silent. Keep the same API and worker database. Redeploy the API, worker and web app together and reload open tabs to pick up the new service worker.
+
 ### Evaluator accounts
 
 Create separate accounts for a fan and an evaluator admin on the target environment. To promote the admin, run `node apps/api/dist/set-role.js admin evaluator-admin@example.test` from the repository root in a trusted API environment with its `DATABASE_URL` configured. Substitute the actual test account’s email and sign in again after promotion. Share privileged login details privately with the evaluator.
