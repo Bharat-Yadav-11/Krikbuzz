@@ -2,7 +2,22 @@
 
 Krikbuzz Live is a real-time match centre for a continuous simulated T20 game between **Coastal Kings** and **Deccan Strikers**. Follow every ball, check the scorecard, predict the next over, and talk to other fans while the match is in progress.
 
-The app uses Next.js and React for the match centre, Fastify for HTTP and WebSockets, PostgreSQL for durable data, Valkey for live notifications and rate limits, and Gemini for moderation and AI features. See the [project brief](goal.md), [architecture](docs/architecture.md), and [deployment runbook](docs/deployment.md).
+## Interview demo
+
+**[Sign in to the live site](https://krikbuzz-snowy.vercel.app/login)** · [Watch the match](https://krikbuzz-snowy.vercel.app/matches/demo) · [Open the admin simulator](https://krikbuzz-snowy.vercel.app/admin/matches/demo)
+
+Both accounts are already registered on the live site. **Use the Admin login to test the simulator.** Anyone can sign up as a fan. Only a database operator can grant the admin role.
+
+| Account | Email | Password | What to try |
+| --- | --- | --- | --- |
+| **Admin** | `admin@example.test` | `LocalAdmin!2026` | Open the simulator and select **Add delivery** once. |
+| **Fan** | `fan@example.test` | `LocalFan!2026` | Watch the score update, predict the next over, post in Chat, or ask a match question. |
+
+For a two-minute walkthrough, open the fan account in a regular window and the admin account in a private window. Keep **Live** visible beside the simulator. Adding a delivery advances the shared match immediately. The automatic simulation keeps running.
+
+> **Shared demo accounts** are available to everyone who can read this page. Use them only for the demo and rotate their passwords after the interview.
+
+The app uses Next.js and React for the match centre, Fastify for HTTP and WebSockets, PostgreSQL for durable data, Valkey for live notifications and rate limits, Cloudflare Workers AI (IBM Granite) for ball reactions, and Gemini for chat moderation, Ask, and innings highlights. See the [project brief](goal.md), [architecture](docs/architecture.md), and [deployment runbook](docs/deployment.md).
 
 [Local setup](#run-locally) · [Demo walkthrough](#how-the-simulated-match-works) · [Feature status](#feature-status) · [AI usage](#ai-usage-log) · [API contract](#api-contract) · [Tests](#tests-and-verification)
 
@@ -56,14 +71,7 @@ Restart `pnpm dev` after changing local environment values. Set production value
 
 ### Local test logins
 
-Create these example accounts from [Sign up](http://localhost:3000/signup) on your local instance. The database starts with a demo match and no user accounts. These are disposable examples for your machine.
-
-| Role | Example email | Example password |
-| --- | --- | --- |
-| Fan | `fan@example.test` | `LocalFan!2026` |
-| Admin | `admin@example.test` | `LocalAdmin!2026` |
-
-Signup creates a fan account. Promote the second account from the repository root, then sign in again. The role change revokes its existing sessions.
+A fresh local database contains the demo match and starts with no users. Create both [interview accounts](#interview-demo) through [local sign-up](http://localhost:3000/signup). Both start as fans. From the repository root, run the following command against your local database to promote the admin. Sign in again because changing a role revokes existing sessions.
 
 ```powershell
 pnpm.cmd auth:role admin admin@example.test
@@ -72,6 +80,8 @@ pnpm.cmd auth:role admin admin@example.test
 New signups require at least ten characters, including an uppercase letter, a lowercase letter, a number, and a special character. The browser checklist appears when the password field gains focus. The API applies the same rules and saves an Argon2id password hash in PostgreSQL. Existing accounts keep their passwords. For new signups, use a compliant password in place of `password123` from the original [signup example](goal.md#42-authentication).
 
 ### Cloudflare ball commentary
+
+**Match commentary** uses the recorded outcome and cricket phrases chosen by the app. It can include a joke or a second sentence. **AI commentary** appears when an accepted model reaction joins the verified description, even if it arrives after the next ball. The label tells you who wrote the reaction. Line length alone cannot tell you that.
 
 Follow the [Workers AI REST setup](https://developers.cloudflare.com/workers-ai/get-started/rest-api/) to create a scoped token. Put the account ID and token in the root `.env` and restart the worker. For the public site, add those two values and the model to the Render service running the AI worker. Each delivery has a verified description immediately. While a fan or admin has a visible match tab and for ten seconds after the last one leaves, the worker asks Granite once for a five-to-seven-word reaction and shares that line with every viewer. If the model times out, repeats a recent reaction or adds unsupported statistics, the verified description stays in place.
 
@@ -126,13 +136,14 @@ flowchart TD
     Snapshot --> Browser["Next.js match centre"]
     Hub --> Browser
     Commit --> AI["AI worker processes commentary and summary jobs"]
+    AI --> Granite["Cloudflare Granite writes a short reaction"]
     AI --> Gemini["Gemini returns a structured choice"]
     Gemini --> AI
     AI --> Enrich["Save enrichment in PostgreSQL"]
     Enrich --> Relay
 ```
 
-The first page load fetches a snapshot from the API. The browser then follows the WebSocket using its last applied sequence number. If it disconnects, the hub replays the missed balls in order before continuing live. Gemini work runs separately from ball delivery.
+The first page load fetches a snapshot from the API. The browser then follows the WebSocket using its last applied sequence number. If it disconnects, the hub replays the missed balls in order before continuing live. AI processing runs separately from ball delivery.
 
 ### What gets stored
 
@@ -150,18 +161,18 @@ Chat and predictions currently have no automatic expiry. Valkey carries live eve
 
 | Feature | Status and how to try it |
 | --- | --- |
-| Core auth and roles | Implemented. Create a test fan, sign out, then sign in again. Promote a separate account to exercise the admin route. |
+| Core auth and roles | Use the [interview logins](#interview-demo) to try both roles. Only admins can add deliveries. |
 | Scoreboard and replay | Implemented. Open the demo in two tabs. Disconnect one tab for a few deliveries, then reconnect. |
 | Next-over predictions | Implemented. Pick `0-5`, `6-10`, or `11+` before the over starts. A submission locks on the first ball. Settled predictions earn 10 points for an exact range, 3 for an adjacent range, and 0 otherwise. |
-| Fan chat | Implemented. Guests can read. Signed-in fans can submit five attempts per ten seconds. Gemini approval is required for posts, with `422` for a rejected message and a retryable `503` during moderation outages. |
+| Fan chat | Guests can read. Signed-in fans get five attempts per ten seconds. Local filters screen abusive language. Only messages approved by Gemini are saved and broadcast. A rejection returns `422`. If moderation is unavailable, `503` lets the fan retry with their draft intact. |
 | AI commentary and Ask | Cloudflare or Gemini writes reactions. Gemini selects scorecard evidence for Ask. Common statistics are calculated from stored match data. |
-| G1 · Two WebSocket hubs | Implemented and tested locally with 50 clients across two API instances. Render is configured for two API replicas. Hosted latency remains a release check. |
+| G1 · Two WebSocket hubs | Implemented and tested locally with 50 clients across two API instances. The two-instance test requires two running API replicas. |
 | G2 · Three innings highlights | Implemented. Open **Scorecard** after an innings ends. Gemini selects from verified facts, with a match-data summary available during provider outages. |
-| Bonus · Wicket notifications | Implemented and opt-in. Configure VAPID, sign in, and enable **Wicket alerts** in a supported browser. Actual delivery needs a push smoke test on the target deployment. |
+| Bonus · Wicket notifications | Sign in and select **Turn on** under **Wicket alerts**. Allow browser notifications. Reload the match to check that **Turned on** stays highlighted. Select **Turn off** to stop future alerts for this match on this browser. **Turned off** appears in red. |
 | Bonus · Offline scorecard | Implemented. Open **Scorecard** online first. A supported browser can reopen the saved scorecard offline. |
 | Bonus · Voice Ask | Implemented. **Use voice** fills the question field when browser speech recognition is available. Review it before submitting. |
 | Optional email OTP | Discussed as a future signup flow. Current signup issues a session once registration succeeds. |
-| Public deployment | Configured for Vercel and Render. Publish the site and API URLs once the public smoke check passes. |
+| Public deployment | [Live match](https://krikbuzz-snowy.vercel.app/matches/demo) · [API health](https://krikbuzz-snowy.vercel.app/api/health) |
 
 To generate a VAPID key pair locally, run the command below. Add both keys and your contact address to the root `.env`. The browser uses the public key to subscribe, and the worker uses the private key to sign push requests. Keep the private key server-side.
 
@@ -185,7 +196,7 @@ pnpm.cmd --filter @krikbuzz/worker exec web-push generate-vapid-keys
 | Ball commentary | Cloudflare Granite or Gemini writes a playful reaction. The app states the outcome from stored ball data and screens the reaction for extra claims and recent repeats. | `delivery_commentary` records the line, whether AI contributed, and the model used when present. |
 | Innings summaries | Selects three highlights from facts calculated from the innings. | `innings_summaries` holds the published highlights for that innings. |
 | Ask | Selects evidence for the question from verified scorecard facts retrieved for both innings. The server narrows the evidence by team or player and renders the selected facts. | The answer includes the delivery sequence used for the snapshot and the innings when the evidence belongs to just one. |
-| Chat moderation | Checks the submitted message against the chat policy and returns a structured approval or rejection. | Approved posts record the moderation model. |
+| Chat moderation | Local rules reject obvious abuse before Gemini reviews the remaining messages. A timeout or exhausted model quota leaves the message unpublished. | Approved posts record the moderation model. |
 
 The default order is **Gemini 3.5 Flash-Lite → Gemini 3.6 Flash → Gemini 3.1 Flash-Lite**. The app respects cooldowns, switches models on quota or availability errors, and shares one deadline across attempts for an operation. If all models are unavailable, scores, match-data commentary, innings highlights, and common Ask questions still work. Previously approved chat stays readable. Check provider usage and quota in [Google AI Studio](https://aistudio.google.com/rate-limit).
 
@@ -208,6 +219,10 @@ Clients can use the paths below on the API origin. The web app proxies HTTP unde
 | `GET /api/matches/:id/predictions?scope=all&offset=0` | Bearer. Your predictions across games, 20 per page. |
 | `POST /api/matches/:id/chat` | Bearer. Accepts `{text}` and publishes it after moderation approves. |
 | `POST /api/matches/:id/ask` | Bearer. Accepts `{question}` and returns `{answer}` with score context when available. |
+| `GET /api/matches/:id/push` | Returns the public push key when configured. |
+| `POST /api/matches/:id/push` | Bearer. Registers the browser subscription with `{endpoint, keys}`. |
+| `POST /api/matches/:id/push/status` | Bearer. Checks whether `{endpoint}` is subscribed for this account and match. |
+| `DELETE /api/matches/:id/push` | Bearer. Stops alerts for the supplied `{endpoint}` on this match. |
 | `POST /api/matches/:id/simulate` | Admin Bearer. Adds one immediate delivery. |
 
 ## Tests and verification
@@ -227,4 +242,4 @@ The local suite tests the HTTP contract, login and roles, legal-ball scoring, pr
 
 ## Deployment
 
-Use Vercel for `apps/web` and Render for the always-on API, workers, PostgreSQL, and Valkey. Follow the [deployment runbook](docs/deployment.md) for hosting configuration, verification, and recovery. Record the public web and API URLs after the release passes the smoke check.
+The [live site](https://krikbuzz-snowy.vercel.app) runs on Vercel. Render hosts the API, workers, PostgreSQL, and Valkey. Follow the [deployment runbook](docs/deployment.md) for configuration, verification, and recovery.
