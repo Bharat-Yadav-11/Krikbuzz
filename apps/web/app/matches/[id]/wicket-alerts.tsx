@@ -10,7 +10,7 @@ function publicKeyBytes(value: string) {
 }
 
 export function WicketAlerts({ base }: { base: string }) {
-  const user = useSyncExternalStore(subscribeToSession, getSessionUser, () => null);
+  const userId = useSyncExternalStore(subscribeToSession, getSessionUser, () => null)?.id;
   const [enabled, setEnabled] = useState<boolean | null | "unknown">(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -25,7 +25,7 @@ export function WicketAlerts({ base }: { base: string }) {
       checking = true;
       try {
         let active = false;
-        if (user && supported() && Notification.permission === "granted") {
+        if (userId && supported() && Notification.permission === "granted") {
           const registration = await navigator.serviceWorker.getRegistration();
           const subscription = await registration?.pushManager.getSubscription();
           if (subscription) {
@@ -48,12 +48,12 @@ export function WicketAlerts({ base }: { base: string }) {
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [endpointPath, user?.id, busy]);
+  }, [endpointPath, userId, busy]);
 
   async function update(next: boolean) {
     if (busy || enabled === next) return;
     setError("");
-    if (!user) { setError("Sign in to manage wicket alerts."); return; }
+    if (!userId) { setError("Sign in to manage wicket alerts."); return; }
     if (!supported()) { setError("Wicket alerts are unavailable in this browser."); return; }
     setBusy(true);
     try {
@@ -99,8 +99,11 @@ export function WicketAlerts({ base }: { base: string }) {
     <div className="grid grid-cols-2 gap-2" role="group" aria-label="Wicket alerts for this match">
       {[true, false].map((next) => {
         const selected = enabled === next;
+        const selectedStyle = next
+          ? "border-pitch bg-pitch text-surface"
+          : "border-danger/50 bg-danger-bg text-danger";
         return <button key={String(next)} type="button" aria-pressed={selected} disabled={busy || selected}
-          className={`inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border px-2 text-sm font-extrabold ${selected ? "border-pitch bg-pitch text-surface" : "border-divider bg-surface text-pitch hover:bg-mint"}`}
+          className={`inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border px-2 text-sm font-extrabold ${selected ? selectedStyle : "border-divider bg-surface text-pitch hover:bg-mint"}`}
           onClick={() => void update(next)}>
           {selected && <Check size={15} aria-hidden="true" />}
           {next ? (selected ? "Turned on" : "Turn on") : (selected ? "Turned off" : "Turn off")}
