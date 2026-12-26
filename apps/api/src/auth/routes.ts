@@ -142,19 +142,22 @@ export const authRoutes: FastifyPluginAsync<AuthOptions> = async (app, options) 
     return { token: tokens.token, user: result.user } satisfies AuthResponse;
   });
 
-  app.post<{ Reply: AuthResponse | { error: string } }>("/refresh", {
+  app.post<{ Reply: AuthResponse | { error: string } | void }>("/refresh", {
     bodyLimit: 4_096, schema: { response: { 200: authResponse } }
   }, async (request, reply) => {
     if (!checkOrigin(request, options, true)) return reply.code(403).send({ error: "ORIGIN_FORBIDDEN" });
+    const guest = () => request.headers["x-session-probe"] === "optional"
+      ? reply.code(204).send()
+      : reply.code(401).send({ error: "UNAUTHENTICATED" });
     const digest = readRefreshToken(request.cookies[refreshCookie]);
-    if (!digest) return reply.code(401).send({ error: "UNAUTHENTICATED" });
+    if (!digest) return guest();
     const cooldown = await checkRateLimit("refresh-ip", request.ip, 120, 60);
     if (cooldown) return retryAfter(reply, cooldown);
 
     const tokens = issueTokens();
     const result = await store.rotate(digest, tokens.digests);
     if (result.status === "conflict") return reply.code(409).send({ error: "REFRESH_IN_PROGRESS" });
-    if (result.status !== "rotated") return reply.code(401).send({ error: "UNAUTHENTICATED" });
+    if (result.status !== "rotated") return guest();
     reply.setCookie(refreshCookie, tokens.refresh, { ...cookieOptions, expires: result.expiresAt });
     return { token: tokens.token, user: result.user } satisfies AuthResponse;
   });

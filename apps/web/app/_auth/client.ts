@@ -1,6 +1,7 @@
 import type { AuthResponse, AuthUser, LoginInput, SignupInput } from "@krikbuzz/contracts";
 
 let currentSession: AuthResponse | null = null;
+let refreshAt = 0;
 let pendingRefresh: Promise<AuthUser | null> | null = null;
 let localSessionQueue = Promise.resolve();
 const sessionListeners = new Set<() => void>();
@@ -16,6 +17,9 @@ export function subscribeToSession(listener: () => void) {
 
 function setSession(session: AuthResponse | null) {
   const previousUser = getSessionUser();
+  if (session && session.token !== currentSession?.token) {
+    refreshAt = Date.now() + (session.user.role === "admin" ? 4 : 14) * 60_000;
+  }
   currentSession = session;
   if (getSessionUser() !== previousUser) sessionListeners.forEach((listener) => listener());
 }
@@ -58,12 +62,13 @@ export async function signIn(mode: "login" | "signup", input: LoginInput | Signu
 }
 
 async function refreshSession() {
-  let response = await authRequest("refresh", { method: "POST" });
+  const request = () => authRequest("refresh", { method: "POST", headers: { "X-Session-Probe": "optional" } });
+  let response = await request();
   if (response.status === 409) {
     await new Promise((resolve) => setTimeout(resolve, 250));
-    response = await authRequest("refresh", { method: "POST" });
+    response = await request();
   }
-  if (response.status === 401) {
+  if (response.status === 204 || response.status === 401) {
     setSession(null);
     return null;
   }
@@ -74,7 +79,7 @@ async function refreshSession() {
 
 export function loadAccount() {
   pendingRefresh ??= withSessionLock(async () => {
-    if (currentSession) {
+    if (currentSession && Date.now() < refreshAt) {
       const response = await authRequest("me", { headers: { Authorization: `Bearer ${currentSession.token}` } });
       if (response.ok) {
         const { user } = await response.json() as { user: AuthUser };
@@ -98,7 +103,7 @@ export async function signOut() {
 }
 
 export async function fanRequest(path: string, init: RequestInit = {}) {
-  if (!currentSession) await loadAccount();
+  if (!currentSession || Date.now() >= refreshAt) await loadAccount();
   if (!currentSession) throw new Error("Sign in to use this feature.");
 
   const send = (token: string) => {
@@ -106,8 +111,10 @@ export async function fanRequest(path: string, init: RequestInit = {}) {
     headers.set("Authorization", `Bearer ${token}`);
     return fetch(path, { ...init, headers, cache: "no-store", signal: AbortSignal.timeout(10_000) });
   };
-  const response = await send(currentSession.token);
+  const token = currentSession.token;
+  const response = await send(token);
   if (response.status !== 401) return response;
+  if (currentSession?.token === token) refreshAt = 0;
   await loadAccount();
   if (!currentSession) throw new Error("Sign in to continue.");
   return send(currentSession.token);

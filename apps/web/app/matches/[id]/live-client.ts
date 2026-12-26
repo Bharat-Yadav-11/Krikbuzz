@@ -15,6 +15,13 @@ function socketUrl(origin: string, path: string, id: string) {
   return url;
 }
 
+function closeFeed(socket?: WebSocket) {
+  if (!socket) return;
+  if (socket.readyState === WebSocket.CONNECTING) {
+    socket.onopen = () => socket.close();
+  } else if (socket.readyState === WebSocket.OPEN) socket.close();
+}
+
 type Connection = "Connecting" | "Live connection" | "Reconnecting" | "Offline";
 
 export function useLiveMatch(initial: MatchSnapshot, origin: string) {
@@ -87,7 +94,7 @@ export function useLiveMatch(initial: MatchSnapshot, origin: string) {
     function reportVisibility() {
       if (socket?.readyState === WebSocket.OPEN) socket.send(document.hidden ? "hidden" : "visible");
     }
-    function offline() { setConnection("Offline"); socket?.close(); }
+    function offline() { setConnection("Offline"); closeFeed(socket); }
     function online() { if (timer) clearTimeout(timer); timer = undefined; connect(); }
     window.addEventListener("offline", offline);
     window.addEventListener("online", online);
@@ -96,12 +103,13 @@ export function useLiveMatch(initial: MatchSnapshot, origin: string) {
     window.addEventListener("pagehide", leave);
     window.addEventListener("pageshow", reportVisibility);
     document.addEventListener("visibilitychange", reportVisibility);
-    connect();
+    const startup = setTimeout(connect, 0);
     return () => {
       stopped = true;
+      clearTimeout(startup);
       controller.abort();
       if (timer) clearTimeout(timer);
-      socket?.close();
+      closeFeed(socket);
       window.removeEventListener("offline", offline);
       window.removeEventListener("online", online);
       clearInterval(heartbeat);
@@ -118,19 +126,41 @@ export function useRoom(id: string, origin: string, onEvent: (event: RoomEvent) 
   useEffect(() => {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let socket: WebSocket;
+    let socket: WebSocket | undefined;
+    let failures = 0;
     function connect() {
       if (stopped) return;
-      socket = new WebSocket(socketUrl(origin, "/ws/room", id));
-      socket.onopen = () => { if (!stopped) onOpen(); };
-      socket.onmessage = (message) => {
+      if (!navigator.onLine || socket) return;
+      const ws = new WebSocket(socketUrl(origin, "/ws/room", id));
+      socket = ws;
+      ws.onopen = () => {
+        if (stopped) return;
+        failures = 0;
+        onOpen();
+      };
+      ws.onmessage = (message) => {
         if (stopped) return;
         try { onEvent(JSON.parse(String(message.data)) as RoomEvent); }
-        catch { socket.close(); }
+        catch { ws.close(); }
       };
-      socket.onclose = () => { if (!stopped) timer = setTimeout(connect, 1_000 + Math.random() * 500); };
+      ws.onclose = () => {
+        socket = undefined;
+        if (stopped || !navigator.onLine) return;
+        const delay = Math.min(10_000, 500 * 2 ** Math.min(failures++, 5));
+        timer = setTimeout(connect, delay + Math.random() * 300);
+      };
     }
-    connect();
-    return () => { stopped = true; if (timer) clearTimeout(timer); socket.close(); };
+    function online() { clearTimeout(timer); connect(); }
+    function offline() { clearTimeout(timer); closeFeed(socket); }
+    window.addEventListener("online", online);
+    window.addEventListener("offline", offline);
+    timer = setTimeout(connect, 0);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      closeFeed(socket);
+      window.removeEventListener("online", online);
+      window.removeEventListener("offline", offline);
+    };
   }, [id, origin, onEvent, onOpen]);
 }

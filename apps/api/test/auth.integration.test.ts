@@ -101,6 +101,15 @@ if (databaseUrl && redisUrl) {
       expect(attempts.map((response) => response.statusCode).sort()).toEqual([201, 409]);
     });
 
+    it("distinguishes an optional browser session check from a required refresh", async () => {
+      const request = { method: "POST" as const, url: `${authPath}/refresh` };
+      expect((await app.inject({ ...request, headers: { origin } })).statusCode).toBe(401);
+      const guest = await app.inject({ ...request, headers: { origin, "x-session-probe": "optional" } });
+      expect(guest.statusCode).toBe(204);
+      expect(guest.body).toBe("");
+      expect((await app.inject({ ...request, headers: { origin: "https://invalid.test", "x-session-probe": "optional" } })).statusCode).toBe(403);
+    });
+
     it("rotates the refresh cookie, handles racing refreshes, and revokes the session on sign-out", async () => {
       const registered = await app.inject({ method: "POST", url: `${authPath}/signup`, headers: { origin },
         payload: { email: uniqueEmail(), ...credentials } });
